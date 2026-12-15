@@ -1,0 +1,699 @@
+{
+  "name": "helix",
+  "displayName": "Helix Editor for VS Code",
+  "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
+  "version": "1.0.0",
+  "publisher": "lauel09",
+  "author": "Siddharth Upadhyay",
+  "license": "MIT",
+  "homepage": "https://github.com/Lauel09/helix-vscode#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lauel09/helix-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Lauel09/helix-vscode/issues"
+  },
+  "keywords": [
+    "helix",
+    "modal",
+    "keymap",
+    "vim",
+    "kakoune",
+    "tree-sitter",
+    "multi-cursor"
+  ],
+  "categories": [
+    "Keymaps",
+    "Other"
+  ],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "helix.enable",
+        "title": "Helix: Enable",
+        "enablement": "helix.disabled"
+      },
+      {
+        "command": "helix.disable",
+        "title": "Helix: Disable",
+        "enablement": "!helix.disabled"
+      },
+      {
+        "command": "helix.toggle",
+        "title": "Helix: Toggle Enabled"
+      },
+      {
+        "command": "helix.reloadConfig",
+        "title": "Helix: Reload Configuration & config.toml"
+      },
+      {
+        "command": "helix.openCommandPrompt",
+        "title": "Helix: Open Command Line (:)"
+      },
+      {
+        "command": "helix.showKeyHints",
+        "title": "Helix: Show Keymap Cheatsheet"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "escape",
+        "command": "helix.key",
+        "args": { "key": "Escape" },
+        "when": "editorTextFocus && !helix.disabled && !markersNavigationVisible && !suggestWidgetVisible && !parameterHintsVisible && !findWidgetVisible && !inSnippetMode && !renameInputVisible"
+      },
+      {
+        "key": "ctrl+[",
+        "command": "helix.key",
+        "args": { "key": "Escape" },
+        "when": "editorTextFocus && !helix.disabled"
+      },
+      {
+        "key": "backspace",
+        "command": "helix.key",
+        "args": { "key": "Backspace" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "delete",
+        "command": "helix.key",
+        "args": { "key": "Delete" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "enter",
+        "command": "helix.key",
+        "args": { "key": "Enter" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "tab",
+        "command": "helix.key",
+        "args": { "key": "Tab" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "left",
+        "command": "helix.key",
+        "args": { "key": "Left" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "right",
+        "command": "helix.key",
+        "args": { "key": "Right" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "up",
+        "command": "helix.key",
+        "args": { "key": "Up" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "down",
+        "command": "helix.key",
+        "args": { "key": "Down" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "home",
+        "command": "helix.key",
+        "args": { "key": "Home" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "end",
+        "command": "helix.key",
+        "args": { "key": "End" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "pageup",
+        "command": "helix.key",
+        "args": { "key": "PageUp" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "pagedown",
+        "command": "helix.key",
+        "args": { "key": "PageDown" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+b",
+        "command": "helix.key",
+        "args": { "key": "C-b" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+f",
+        "command": "helix.key",
+        "args": { "key": "C-f" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+u",
+        "command": "helix.key",
+        "args": { "key": "C-u" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+d",
+        "command": "helix.key",
+        "args": { "key": "C-d" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+o",
+        "command": "helix.key",
+        "args": { "key": "C-o" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+i",
+        "command": "helix.key",
+        "args": { "key": "C-i" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+s",
+        "command": "helix.key",
+        "args": { "key": "C-s" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+w",
+        "command": "helix.key",
+        "args": { "key": "C-w" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+c",
+        "command": "helix.key",
+        "args": { "key": "C-c" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+a",
+        "command": "helix.key",
+        "args": { "key": "C-a" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+x",
+        "command": "helix.key",
+        "args": { "key": "C-x" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+v",
+        "command": "helix.key",
+        "args": { "key": "C-v" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+h",
+        "command": "helix.key",
+        "args": { "key": "C-h" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+j",
+        "command": "helix.key",
+        "args": { "key": "C-j" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+k",
+        "command": "helix.key",
+        "args": { "key": "C-k" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+l",
+        "command": "helix.key",
+        "args": { "key": "C-l" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+q",
+        "command": "helix.key",
+        "args": { "key": "C-q" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+r",
+        "command": "helix.key",
+        "args": { "key": "C-r" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+;",
+        "command": "helix.key",
+        "args": { "key": "A-;" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+.",
+        "command": "helix.key",
+        "args": { "key": "A-." },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+,",
+        "command": "helix.key",
+        "args": { "key": "A-," },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+s",
+        "command": "helix.key",
+        "args": { "key": "A-s" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+-",
+        "command": "helix.key",
+        "args": { "key": "A--" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+-",
+        "command": "helix.key",
+        "args": { "key": "A-_" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+d",
+        "command": "helix.key",
+        "args": { "key": "A-d" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+c",
+        "command": "helix.key",
+        "args": { "key": "A-c" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+c",
+        "command": "helix.key",
+        "args": { "key": "A-C" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+k",
+        "command": "helix.key",
+        "args": { "key": "A-K" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+j",
+        "command": "helix.key",
+        "args": { "key": "A-J" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+`",
+        "command": "helix.key",
+        "args": { "key": "A-`" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+8",
+        "command": "helix.key",
+        "args": { "key": "A-*" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+9",
+        "command": "helix.key",
+        "args": { "key": "A-(" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+0",
+        "command": "helix.key",
+        "args": { "key": "A-)" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+\\",
+        "command": "helix.key",
+        "args": { "key": "A-|" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+1",
+        "command": "helix.key",
+        "args": { "key": "A-!" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+x",
+        "command": "helix.key",
+        "args": { "key": "A-x" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+u",
+        "command": "helix.key",
+        "args": { "key": "A-u" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+u",
+        "command": "helix.key",
+        "args": { "key": "A-U" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+o",
+        "command": "helix.key",
+        "args": { "key": "A-o" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+i",
+        "command": "helix.key",
+        "args": { "key": "A-i" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+p",
+        "command": "helix.key",
+        "args": { "key": "A-p" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+n",
+        "command": "helix.key",
+        "args": { "key": "A-n" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+up",
+        "command": "helix.key",
+        "args": { "key": "A-o" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+down",
+        "command": "helix.key",
+        "args": { "key": "A-i" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+left",
+        "command": "helix.key",
+        "args": { "key": "A-p" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+right",
+        "command": "helix.key",
+        "args": { "key": "A-n" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+a",
+        "command": "helix.key",
+        "args": { "key": "A-a" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+i",
+        "command": "helix.key",
+        "args": { "key": "A-I" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+e",
+        "command": "helix.key",
+        "args": { "key": "A-e" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+b",
+        "command": "helix.key",
+        "args": { "key": "A-b" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+w",
+        "command": "helix.key",
+        "args": { "key": "A-w" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+j",
+        "command": "helix.key",
+        "args": { "key": "A-j" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+k",
+        "command": "helix.key",
+        "args": { "key": "A-k" },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "ctrl+w",
+        "command": "deleteWordLeft",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "alt+backspace",
+        "command": "deleteWordLeft",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "alt+d",
+        "command": "deleteWordRight",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "alt+delete",
+        "command": "deleteWordRight",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "ctrl+u",
+        "command": "deleteAllLeft",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "ctrl+k",
+        "command": "deleteAllRight",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "ctrl+h",
+        "command": "deleteLeft",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "ctrl+d",
+        "command": "deleteRight",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "ctrl+x",
+        "command": "editor.action.triggerSuggest",
+        "when": "editorTextFocus && helix.insertMode && !suggestWidgetVisible"
+      },
+      {
+        "key": "ctrl+r",
+        "command": "helix.insertRegister",
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
+        "key": "ctrl+n",
+        "command": "workbench.action.quickOpenSelectNext",
+        "when": "inQuickOpen && !helix.disabled"
+      },
+      {
+        "key": "ctrl+p",
+        "command": "workbench.action.quickOpenSelectPrevious",
+        "when": "inQuickOpen && !helix.disabled"
+      },
+      {
+        "key": "ctrl+n",
+        "command": "selectNextSuggestion",
+        "when": "suggestWidgetVisible && !helix.disabled"
+      },
+      {
+        "key": "ctrl+p",
+        "command": "selectPrevSuggestion",
+        "when": "suggestWidgetVisible && !helix.disabled"
+      },
+      {
+        "key": "ctrl+n",
+        "command": "selectNextCodeAction",
+        "when": "codeActionMenuVisible && !helix.disabled"
+      },
+      {
+        "key": "ctrl+p",
+        "command": "selectPrevCodeAction",
+        "when": "codeActionMenuVisible && !helix.disabled"
+      },
+      {
+        "key": "j",
+        "command": "list.focusDown",
+        "when": "listFocus && !inputFocus && helix.activeModal"
+      },
+      {
+        "key": "k",
+        "command": "list.focusUp",
+        "when": "listFocus && !inputFocus && helix.activeModal"
+      },
+      {
+        "key": "l",
+        "command": "list.expand",
+        "when": "listFocus && !inputFocus && helix.activeModal"
+      },
+      {
+        "key": "h",
+        "command": "list.collapse",
+        "when": "listFocus && !inputFocus && helix.activeModal"
+      }
+    ],
+    "configuration": {
+      "type": "object",
+      "title": "Helix Editor",
+      "properties": {
+        "helix.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Helix modal editing on startup."
+        },
+        "helix.configTomlPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to a Helix config.toml file (defaults to ~/.config/helix/config.toml if autoLoadConfigToml is enabled)."
+        },
+        "helix.autoLoadConfigToml": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically load keymaps and editor settings from ~/.config/helix/config.toml when present."
+        },
+        "helix.lineNumber": {
+          "type": "string",
+          "enum": ["unchanged", "absolute", "relative"],
+          "default": "unchanged",
+          "description": "Line number mode in Normal/Select modes. In Insert mode, switches to absolute when set to relative."
+        },
+        "helix.showWhichKey": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Helix-style key hint popup/status bar when entering minor modes (g, m, Space, z, Ctrl-w, [, ])."
+        },
+        "helix.whichKeyDelayMs": {
+          "type": "number",
+          "default": 200,
+          "description": "Delay in milliseconds before showing the minor-mode key hint popup."
+        },
+        "helix.yankHighlightColor": {
+          "type": "string",
+          "default": "rgba(248, 243, 171, 0.45)",
+          "description": "Background color flashed on yanked ranges."
+        },
+        "helix.secondarySelectionColor": {
+          "type": "string",
+          "default": "rgba(130, 170, 255, 0.25)",
+          "description": "Highlight color distinguishing secondary selections from the primary selection."
+        },
+        "helix.smartCaseSearch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Case-insensitive search unless the query contains uppercase letters."
+        },
+        "helix.wrapAroundSearch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Wrap search around the start/end of the document."
+        },
+        "helix.textWidth": {
+          "type": "number",
+          "default": 80,
+          "description": "Default wrap width for :reflow."
+        },
+        "helix.shell": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["sh", "-c"],
+          "description": "Shell command and arguments used for |, Alt-|, !, Alt-!, $, and :sh."
+        },
+        "helix.treeSitter.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable web-tree-sitter WASM syntax parsing for AST motions and textobjects."
+        },
+        "helix.cursorShape.normal": {
+          "type": "string",
+          "enum": ["block", "line", "underline", "block-outline", "line-thin", "underline-thin"],
+          "default": "block",
+          "description": "Cursor style in Normal mode."
+        },
+        "helix.cursorShape.insert": {
+          "type": "string",
+          "enum": ["block", "line", "underline", "block-outline", "line-thin", "underline-thin"],
+          "default": "line",
+          "description": "Cursor style in Insert mode."
+        },
+        "helix.cursorShape.select": {
+          "type": "string",
+          "enum": ["block", "line", "underline", "block-outline", "line-thin", "underline-thin"],
+          "default": "underline",
+          "description": "Cursor style in Select mode."
+        },
+        "helix.keys.normal": {
+          "type": "object",
+          "default": {},
+          "description": "Custom keymap overrides for Normal mode (Helix config.toml syntax)."
+        },
+        "helix.keys.select": {
+          "type": "object",
+          "default": {},
+          "description": "Custom keymap overrides for Select mode (Helix config.toml syntax)."
+        },
+        "helix.keys.insert": {
+          "type": "object",
+          "default": {},
+          "description": "Custom keymap overrides for Insert mode (e.g., {\"j\": {\"k\": \"normal_mode\"}})."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "build:prod": "node build.mjs --production",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "pack": "npx @vscode/vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "smol-toml": "^1.3.1",
+    "web-tree-sitter": "^0.24.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.2",
+    "esbuild": "^0.25.0",
+    "tree-sitter-wasms": "^0.1.13",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

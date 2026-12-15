@@ -1,0 +1,9 @@
+.vscode/
+src/
+test/
+node_modules/
+tsconfig.json
+vitest.config.ts
+build.mjs
+.gitignore
+*.vsix

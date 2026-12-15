@@ -1,0 +1,304 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { DEFAULT_CONFIG, mergeUserConfig, parseHelixConfigToml } from '../core/config';
+import { HelixEngine } from '../core/engine';
+import { GOTO_MAP, MATCH_MAP, SPACE_MAP, UNIMPAIRED_NEXT_MAP, VIEW_MAP, WINDOW_MAP } from '../core/keymap';
+import { HelixConfig, HelixRange } from '../core/types';
+import { TreeSitterManager } from '../treesitter/provider';
+import { VSCodeHost } from './host';
+import { HelixUI } from './ui';
+
+let extensionEnabled = true;
+let typeSub: vscode.Disposable | undefined;
+let ui: HelixUI | undefined;
+let treeSitter: TreeSitterManager | undefined;
+let engine: HelixEngine | undefined;
+let host: VSCodeHost | undefined;
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration('helix');
+  extensionEnabled = cfg.get<boolean>('enabled', true);
+
+  ui = new HelixUI();
+
+  // Initialize Tree-sitter WASM manager
+  const wasmDirs = [
+    path.join(context.extensionPath, 'dist', 'wasm'),
+    path.join(context.extensionPath, 'node_modules', 'web-tree-sitter'),
+    path.join(context.extensionPath, 'node_modules', 'tree-sitter-wasms', 'out'),
+  ];
+  treeSitter = new TreeSitterManager(wasmDirs);
+  if (cfg.get<boolean>('treeSitter.enabled', true)) {
+    void treeSitter.init().then(() => {
+      const lang = vscode.window.activeTextEditor?.document.languageId;
+      if (lang) void treeSitter?.ensureLanguage(lang);
+    });
+  }
+
+  const loadConfig = async (): Promise<HelixConfig> => {
+    const vsCfg = vscode.workspace.getConfiguration('helix');
+    let merged: HelixConfig = { ...DEFAULT_CONFIG };
+
+    // 1. Load ~/.config/helix/config.toml if enabled and present
+    if (vsCfg.get<boolean>('autoLoadConfigToml', true) && host) {
+      const tomlPath = host.resolveConfigTomlPath();
+      if (fs.existsSync(tomlPath)) {
+        try {
+          const raw = fs.readFileSync(tomlPath, 'utf8');
+          merged = parseHelixConfigToml(raw, merged);
+        } catch (err) {
+          console.warn('[helix-vscode] Failed to parse config.toml:', err);
+        }
+      }
+    }
+
+    // 2. Apply VS Code settings overrides on top
+    merged = mergeUserConfig(merged, {
+      smartCaseSearch: vsCfg.get<boolean>('smartCaseSearch', merged.smartCaseSearch),
+      wrapAroundSearch: vsCfg.get<boolean>('wrapAroundSearch', merged.wrapAroundSearch),
+      textWidth: vsCfg.get<number>('textWidth', merged.textWidth),
+      lineNumber: vsCfg.get<'unchanged' | 'absolute' | 'relative'>('lineNumber', merged.lineNumber),
+      showWhichKey: vsCfg.get<boolean>('showWhichKey', merged.showWhichKey),
+      whichKeyDelayMs: vsCfg.get<number>('whichKeyDelayMs', merged.whichKeyDelayMs),
+      shell: vsCfg.get<string[]>('shell', merged.shell),
+      keys: {
+        normal: vsCfg.get<Record<string, unknown>>('keys.normal', {}),
+        select: vsCfg.get<Record<string, unknown>>('keys.select', {}),
+        insert: vsCfg.get<Record<string, unknown>>('keys.insert', {}),
+      },
+    });
+
+    return merged;
+  };
+
+  host = new VSCodeHost(
+    ui,
+    async () => {
+      const next = await loadConfig();
+      engine?.updateConfig(next);
+      ui?.refreshDecorationsFromSettings();
+    },
+    () => !extensionEnabled,
+  );
+  if (cfg.get<boolean>('treeSitter.enabled', true)) {
+    host.treeSitter = treeSitter;
+  }
+
+  const initialConfig = await loadConfig();
+  engine = new HelixEngine(host, initialConfig);
+  host.engine = engine;
+
+  const syncContextAndTypeSub = () => {
+    if (!engine) return;
+    const isInsert = engine.mode === 'insert';
+    const isNormal = engine.mode === 'normal';
+    const isSelect = engine.mode === 'select';
+    const activeModal = extensionEnabled && !isInsert;
+
+    void vscode.commands.executeCommand('setContext', 'helix.disabled', !extensionEnabled);
+    void vscode.commands.executeCommand('setContext', 'helix.insertMode', extensionEnabled && isInsert);
+    void vscode.commands.executeCommand('setContext', 'helix.normalMode', extensionEnabled && isNormal);
+    void vscode.commands.executeCommand('setContext', 'helix.selectMode', extensionEnabled && isSelect);
+    void vscode.commands.executeCommand('setContext', 'helix.activeModal', activeModal);
+
+    // Zero-latency Insert mode: detach `type` interception when in Insert mode (unless user mapped insert chords)
+    const hasInsertBindings = Object.keys(engine.config.keys.insert).length > 0;
+    const needTypeSub = activeModal || (extensionEnabled && isInsert && hasInsertBindings);
+
+    if (needTypeSub && !typeSub) {
+      typeSub = vscode.commands.registerCommand('type', async (args: { text: string }) => {
+        if (!engine || !extensionEnabled) {
+          await vscode.commands.executeCommand('default:type', args);
+          return;
+        }
+        if (engine.mode === 'insert') {
+          const consumed = await engine.handleKey(args.text);
+          if (!consumed) {
+            await vscode.commands.executeCommand('default:type', args);
+          }
+          syncContextAndTypeSub();
+          return;
+        }
+        await engine.handleKey(args.text);
+        syncContextAndTypeSub();
+      });
+    } else if (!needTypeSub && typeSub) {
+      typeSub.dispose();
+      typeSub = undefined;
+    }
+
+    ui?.updateStatus(engine.getStatus(), !extensionEnabled);
+    ui?.applyEditorAppearance(
+      vscode.window.activeTextEditor,
+      engine.mode,
+      engine.config.lineNumber,
+      !extensionEnabled,
+    );
+  };
+
+  const syncFromEditor = (editor: vscode.TextEditor | undefined) => {
+    if (!editor || !engine || !host || host.isInternalUpdate) return;
+    const ranges: HelixRange[] = editor.selections.map((s) => ({
+      anchor: editor.document.offsetAt(s.anchor),
+      head: editor.document.offsetAt(s.active),
+    }));
+    engine.syncSelectionsFromHost(ranges, 0);
+  };
+
+  // === Commands ===
+  context.subscriptions.push(
+    ui,
+    vscode.commands.registerCommand('helix.key', async (args?: { key?: string }) => {
+      if (!engine || !extensionEnabled || !args?.key) return;
+      syncFromEditor(vscode.window.activeTextEditor);
+      await engine.handleKey(args.key);
+      syncContextAndTypeSub();
+    }),
+
+    vscode.commands.registerCommand('helix.enable', () => {
+      extensionEnabled = true;
+      syncFromEditor(vscode.window.activeTextEditor);
+      syncContextAndTypeSub();
+    }),
+
+    vscode.commands.registerCommand('helix.disable', () => {
+      extensionEnabled = false;
+      syncContextAndTypeSub();
+    }),
+
+    vscode.commands.registerCommand('helix.toggle', () => {
+      extensionEnabled = !extensionEnabled;
+      if (extensionEnabled) syncFromEditor(vscode.window.activeTextEditor);
+      syncContextAndTypeSub();
+    }),
+
+    vscode.commands.registerCommand('helix.reloadConfig', async () => {
+      const next = await loadConfig();
+      engine?.updateConfig(next);
+      ui?.refreshDecorationsFromSettings();
+      syncContextAndTypeSub();
+      vscode.window.showInformationMessage('Helix: Configuration reloaded');
+    }),
+
+    vscode.commands.registerCommand('helix.openCommandPrompt', async () => {
+      if (!engine) return;
+      await engine.executeCommand('command_mode');
+      syncContextAndTypeSub();
+    }),
+
+    vscode.commands.registerCommand('helix.insertRegister', async () => {
+      if (!engine || !host) return;
+      const populated = engine.registers.listPopulated();
+      const quickItems = [
+        { label: '"', description: 'Default register' },
+        { label: '+', description: 'System clipboard' },
+        { label: '%', description: 'Current file name' },
+        { label: '#', description: 'Selection indices' },
+        ...populated.map((p) => ({ label: p.name, description: p.preview })),
+      ];
+      const picked = await vscode.window.showQuickPick(quickItems, {
+        title: 'Insert Register (Ctrl-r)',
+        placeHolder: 'Choose register to insert at cursor...',
+      });
+      if (!picked) return;
+      const editor = vscode.window.activeTextEditor;
+      if (!editor) return;
+      const clip = picked.label === '+' || picked.label === '*' ? await host.readClipboard() : undefined;
+      const values = engine.registers.read(picked.label, {
+        uri: host.getUri(),
+        clipboard: clip,
+      });
+      if (values.length === 0) return;
+      await editor.edit((builder) => {
+        editor.selections.forEach((sel, idx) => {
+          builder.replace(sel, values[idx % values.length] ?? '');
+        });
+      });
+    }),
+
+    vscode.commands.registerCommand('helix.showKeyHints', async () => {
+      const items: vscode.QuickPickItem[] = [
+        { label: 'Goto Mode (g)', kind: vscode.QuickPickItemKind.Separator },
+        ...Object.entries(GOTO_MAP).map(([k, v]) => ({ label: `g ${k}`, description: v.label })),
+        { label: 'Match & Surround (m)', kind: vscode.QuickPickItemKind.Separator },
+        ...Object.entries(MATCH_MAP).map(([k, v]) => ({ label: `m ${k}`, description: v.label })),
+        { label: 'Space Leader (Space)', kind: vscode.QuickPickItemKind.Separator },
+        ...Object.entries(SPACE_MAP).map(([k, v]) => ({ label: `Space ${k}`, description: v.label })),
+        { label: 'View Mode (z / Z)', kind: vscode.QuickPickItemKind.Separator },
+        ...Object.entries(VIEW_MAP).map(([k, v]) => ({ label: `z ${k}`, description: v.label })),
+        { label: 'Window Mode (Ctrl-w)', kind: vscode.QuickPickItemKind.Separator },
+        ...Object.entries(WINDOW_MAP).map(([k, v]) => ({ label: `C-w ${k}`, description: v.label })),
+        { label: 'Unimpaired ([ / ])', kind: vscode.QuickPickItemKind.Separator },
+        ...Object.entries(UNIMPAIRED_NEXT_MAP).map(([k, v]) => ({ label: `] ${k} / [ ${k}`, description: v.label })),
+      ];
+      await vscode.window.showQuickPick(items, {
+        title: 'Helix Editor Keymap Reference',
+        placeHolder: 'Filter Helix bindings...',
+      });
+    }),
+
+    // === Editor & Workspace Event Listeners ===
+    vscode.window.onDidChangeActiveTextEditor((editor) => {
+      host?.trackActiveEditorChange(editor);
+      if (editor) {
+        if (cfg.get<boolean>('treeSitter.enabled', true)) {
+          void treeSitter?.ensureLanguage(editor.document.languageId);
+        }
+        syncFromEditor(editor);
+      }
+      syncContextAndTypeSub();
+    }),
+
+    vscode.window.onDidChangeTextEditorSelection((e) => {
+      if (e.textEditor === vscode.window.activeTextEditor) {
+        syncFromEditor(e.textEditor);
+        if (engine && !host?.isInternalUpdate) {
+          ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
+        }
+      }
+    }),
+
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      host?.trackDocumentModified(e.document);
+      treeSitter?.invalidate(e.document.uri.toString());
+      // Record inserted text during Insert mode for `.` repeat!
+      if (
+        engine?.mode === 'insert' &&
+        e.document === vscode.window.activeTextEditor?.document &&
+        e.contentChanges.length > 0 &&
+        !host?.isInternalUpdate
+      ) {
+        const primaryChange = e.contentChanges[0];
+        if (primaryChange.text.length > 0) {
+          engine.recordInsertedText(primaryChange.text);
+        }
+      }
+    }),
+
+    vscode.workspace.onDidChangeConfiguration(async (e) => {
+      if (e.affectsConfiguration('helix')) {
+        const next = await loadConfig();
+        engine?.updateConfig(next);
+        ui?.refreshDecorationsFromSettings();
+        syncContextAndTypeSub();
+      }
+    }),
+  );
+
+  // Initial sync
+  if (vscode.window.activeTextEditor) {
+    host.trackActiveEditorChange(vscode.window.activeTextEditor);
+    syncFromEditor(vscode.window.activeTextEditor);
+  }
+  syncContextAndTypeSub();
+}
+
+export function deactivate(): void {
+  typeSub?.dispose();
+  typeSub = undefined;
+  treeSitter?.dispose();
+  treeSitter = undefined;
+  ui?.dispose();
+  ui = undefined;
+}
