@@ -145,6 +145,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       engine.config.lineNumber,
       !extensionEnabled,
     );
+    ui?.updateCursorLineHighlight(vscode.window.activeTextEditor, !extensionEnabled);
+    ui?.updateDiagnostics(vscode.window.activeTextEditor, !extensionEnabled);
+    void ui?.applyActiveLineNumberColor(!extensionEnabled);
 
     menuController?.syncForMinorMode(extensionEnabled ? engine.minorMode : null, {
       enabled: extensionEnabled && engine.config.showWhichKey,
@@ -280,6 +283,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         syncFromEditor(e.textEditor);
         ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
       }
+      ui?.updateCursorLineHighlight(e.textEditor, !extensionEnabled);
+      ui?.updateDiagnostics(e.textEditor, !extensionEnabled);
+    }),
+
+    vscode.languages.onDidChangeDiagnostics((e) => {
+      const active = vscode.window.activeTextEditor;
+      if (!active) return;
+      if (e.uris.some((u) => u.toString() === active.document.uri.toString())) {
+        ui?.updateDiagnostics(active, !extensionEnabled);
+      }
+    }),
+
+    vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
+      if (e.textEditor === vscode.window.activeTextEditor) {
+        ui?.updateDiagnostics(e.textEditor, !extensionEnabled);
+      }
     }),
 
     vscode.workspace.onDidChangeTextDocument((e) => {
@@ -300,12 +319,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     vscode.workspace.onDidChangeConfiguration(async (e) => {
-      if (e.affectsConfiguration('helix')) {
+      if (e.affectsConfiguration('helix') || e.affectsConfiguration('workbench.colorTheme')) {
         const next = await loadConfig();
         engine?.updateConfig(next);
         ui?.refreshDecorationsFromSettings();
         syncContextAndTypeSub();
       }
+    }),
+
+    vscode.window.onDidChangeActiveColorTheme(() => {
+      void ui?.applyActiveLineNumberColor(!extensionEnabled);
     }),
   );
 

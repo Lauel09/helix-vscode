@@ -29,7 +29,7 @@ Inspired by [`jasonwilliams/vscode-helix`](https://github.com/jasonwilliams/vsco
 | **Shell Piping** | None | Full `\|`, `Alt-\|`, `!`, `Alt-!`, `$`, `:sh` / `:!` |
 | **Command Line (`:`)** | Basic | Fuzzy QuickPick with command completion, aliases, history, `:sort`, `:rsort`, `:reflow`, `:w`, `:wq`, `:bc`, `:set` |
 | **Configuration** | Hardcoded keymap | Auto-loads `~/.config/helix/config.toml` + VS Code settings overrides |
-| **Aesthetics & UX** | Basic status text | Color-coded `NOR`/`INS`/`SEL` pills, live which-key minor-mode hints, secondary selection highlights, live `/` preview, yank flash |
+| **Aesthetics & UX** | Basic status text | Theme-adaptive `NOR`/`INS`/`SEL` pills, active line & gutter accent, live Helix inline diagnostics, interactive `Space` & `Space ?` menus, secondary selection highlights, live `/` preview |
 
 ## Quick Reference
 

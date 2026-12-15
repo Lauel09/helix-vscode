@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { BaseMode, HelixRange, MinorMode, StatusInfo } from '../core/types';
 import { rangeFrom, rangeTo } from '../core/selection';
+import { resolveThemeAccentLineNumberColor } from './theme';
 
 const CURSOR_STYLE_MAP: Record<string, vscode.TextEditorCursorStyle> = {
   block: vscode.TextEditorCursorStyle.Block,
@@ -47,9 +48,12 @@ const MINOR_MODE_LABELS: Record<Exclude<MinorMode, null>, string> = {
 export class HelixUI implements vscode.Disposable {
   private readonly modeBar: vscode.StatusBarItem;
   private readonly hintBar: vscode.StatusBarItem;
+  private readonly diagBar: vscode.StatusBarItem;
   private yankDecoration: vscode.TextEditorDecorationType;
   private secondarySelectionDecoration: vscode.TextEditorDecorationType;
   private searchPreviewDecoration: vscode.TextEditorDecorationType;
+  private cursorLineDecoration: vscode.TextEditorDecorationType;
+  private diagDecorations: Record<vscode.DiagnosticSeverity, vscode.TextEditorDecorationType>;
   private hintTimer: NodeJS.Timeout | undefined;
   private messageTimer: NodeJS.Timeout | undefined;
 
@@ -61,6 +65,10 @@ export class HelixUI implements vscode.Disposable {
 
     this.hintBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
     this.hintBar.hide();
+
+    this.diagBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
+    this.diagBar.command = 'editor.action.quickFix';
+    this.diagBar.hide();
 
     const cfg = vscode.workspace.getConfiguration('helix');
     const customYank = cfg.get<string>('yankHighlightColor', '').trim();
@@ -87,6 +95,249 @@ export class HelixUI implements vscode.Disposable {
       borderColor: new vscode.ThemeColor('helix.searchPreviewBorder'),
       borderRadius: '2px',
     });
+    this.cursorLineDecoration = vscode.window.createTextEditorDecorationType({
+      isWholeLine: true,
+      backgroundColor: new vscode.ThemeColor('helix.cursorLineBackground'),
+    });
+    this.diagDecorations = {
+      [vscode.DiagnosticSeverity.Error]: vscode.window.createTextEditorDecorationType({
+        after: {
+          color: new vscode.ThemeColor('editorError.foreground'),
+          fontStyle: 'italic',
+          margin: '0 0 0 2.5ch',
+        },
+      }),
+      [vscode.DiagnosticSeverity.Warning]: vscode.window.createTextEditorDecorationType({
+        after: {
+          color: new vscode.ThemeColor('editorWarning.foreground'),
+          fontStyle: 'italic',
+          margin: '0 0 0 2.5ch',
+        },
+      }),
+      [vscode.DiagnosticSeverity.Information]: vscode.window.createTextEditorDecorationType({
+        after: {
+          color: new vscode.ThemeColor('editorInfo.foreground'),
+          fontStyle: 'italic',
+          margin: '0 0 0 2.5ch',
+        },
+      }),
+      [vscode.DiagnosticSeverity.Hint]: vscode.window.createTextEditorDecorationType({
+        after: {
+          color: new vscode.ThemeColor('editorHint.foreground'),
+          fontStyle: 'italic',
+          margin: '0 0 0 2.5ch',
+        },
+      }),
+    };
+  }
+
+  updateDiagnostics(editor: vscode.TextEditor | undefined, disabled: boolean): void {
+    if (!editor) {
+      this.diagBar.hide();
+      return;
+    }
+
+    const clearAll = () => {
+      for (const dec of Object.values(this.diagDecorations)) {
+        editor.setDecorations(dec, []);
+      }
+      this.diagBar.hide();
+    };
+
+    const cfg = vscode.workspace.getConfiguration('helix');
+    const displayMode = cfg.get<'cursor-line' | 'all-lines' | 'top-right' | 'off'>('inlineDiagnostics', 'cursor-line');
+    if (disabled || displayMode === 'off') {
+      clearAll();
+      return;
+    }
+
+    const minSevStr = cfg.get<'error' | 'warning' | 'info' | 'hint'>('inlineDiagnosticsMinSeverity', 'hint');
+    const maxSevNum: number =
+      minSevStr === 'error'
+        ? vscode.DiagnosticSeverity.Error
+        : minSevStr === 'warning'
+          ? vscode.DiagnosticSeverity.Warning
+          : minSevStr === 'info'
+            ? vscode.DiagnosticSeverity.Information
+            : vscode.DiagnosticSeverity.Hint;
+
+    const allDiags = vscode.languages
+      .getDiagnostics(editor.document.uri)
+      .filter((d) => d.severity <= maxSevNum);
+
+    if (allDiags.length === 0) {
+      clearAll();
+      return;
+    }
+
+    // Group diagnostics by start line, keeping most severe first
+    const byLine = new Map<number, vscode.Diagnostic[]>();
+    for (const d of allDiags) {
+      const line = d.range.start.line;
+      const list = byLine.get(line);
+      if (list) list.push(d);
+      else byLine.set(line, [d]);
+    }
+    for (const list of byLine.values()) {
+      list.sort((a, b) => a.severity - b.severity);
+    }
+
+    const formatMsg = (list: vscode.Diagnostic[], prefix = ''): string => {
+      const top = list[0];
+      const flat = top.message
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('  ·  ');
+      const extra = list.length > 1 ? ` (+${list.length - 1})` : '';
+      const raw = `${prefix}${flat}${extra}`;
+      return raw.length > 120 ? raw.slice(0, 119) + '…' : raw;
+    };
+
+    const sevBullet = (sev: vscode.DiagnosticSeverity): string => {
+      switch (sev) {
+        case vscode.DiagnosticSeverity.Error:
+          return '● ';
+        case vscode.DiagnosticSeverity.Warning:
+          return '▲ ';
+        case vscode.DiagnosticSeverity.Information:
+          return '◆ ';
+        default:
+          return '○ ';
+      }
+    };
+
+    const buckets: Record<vscode.DiagnosticSeverity, vscode.DecorationOptions[]> = {
+      [vscode.DiagnosticSeverity.Error]: [],
+      [vscode.DiagnosticSeverity.Warning]: [],
+      [vscode.DiagnosticSeverity.Information]: [],
+      [vscode.DiagnosticSeverity.Hint]: [],
+    };
+
+    const cursorLine = editor.selection.active.line;
+    const cursorLineDiags = byLine.get(cursorLine);
+
+    if (displayMode === 'all-lines') {
+      for (const [line, list] of byLine.entries()) {
+        if (line >= editor.document.lineCount) continue;
+        const endCol = editor.document.lineAt(line).text.length;
+        const sev = list[0].severity;
+        buckets[sev].push({
+          range: new vscode.Range(line, endCol, line, endCol),
+          renderOptions: {
+            after: {
+              contentText: formatMsg(list, sevBullet(sev)),
+            },
+          },
+        });
+      }
+    } else if (displayMode === 'top-right') {
+      if (cursorLineDiags && cursorLineDiags.length > 0) {
+        const topLine = editor.visibleRanges[0]?.start.line ?? cursorLine;
+        if (topLine < editor.document.lineCount) {
+          const endCol = editor.document.lineAt(topLine).text.length;
+          const sev = cursorLineDiags[0].severity;
+          buckets[sev].push({
+            range: new vscode.Range(topLine, endCol, topLine, endCol),
+            renderOptions: {
+              after: {
+                contentText: formatMsg(cursorLineDiags, `${sevBullet(sev)}[L${cursorLine + 1}] `),
+              },
+            },
+          });
+        }
+      }
+    } else {
+      // 'cursor-line' (Helix modern inline-diagnostics)
+      const cursorLines = new Set(editor.selections.map((s) => s.active.line));
+      for (const line of cursorLines) {
+        const list = byLine.get(line);
+        if (!list || list.length === 0 || line >= editor.document.lineCount) continue;
+        const endCol = editor.document.lineAt(line).text.length;
+        const sev = list[0].severity;
+        buckets[sev].push({
+          range: new vscode.Range(line, endCol, line, endCol),
+          renderOptions: {
+            after: {
+              contentText: formatMsg(list, sevBullet(sev)),
+            },
+          },
+        });
+      }
+    }
+
+    for (const sev of [
+      vscode.DiagnosticSeverity.Error,
+      vscode.DiagnosticSeverity.Warning,
+      vscode.DiagnosticSeverity.Information,
+      vscode.DiagnosticSeverity.Hint,
+    ]) {
+      editor.setDecorations(this.diagDecorations[sev], buckets[sev]);
+    }
+
+    // Status bar summary for the active cursor line (click to trigger Quick Fix)
+    if (cursorLineDiags && cursorLineDiags.length > 0) {
+      const top = cursorLineDiags[0];
+      const icon =
+        top.severity === vscode.DiagnosticSeverity.Error
+          ? '$(error)'
+          : top.severity === vscode.DiagnosticSeverity.Warning
+            ? '$(warning)'
+            : '$(info)';
+      const summary = formatMsg(cursorLineDiags);
+      this.diagBar.text = `${icon} ${summary.length > 80 ? summary.slice(0, 79) + '…' : summary}`;
+      this.diagBar.tooltip = cursorLineDiags.map((d) => `${d.source ? `[${d.source}] ` : ''}${d.message}`).join('\n\n');
+      this.diagBar.color =
+        top.severity === vscode.DiagnosticSeverity.Error
+          ? new vscode.ThemeColor('editorError.foreground')
+          : top.severity === vscode.DiagnosticSeverity.Warning
+            ? new vscode.ThemeColor('editorWarning.foreground')
+            : new vscode.ThemeColor('editorInfo.foreground');
+      this.diagBar.show();
+    } else {
+      this.diagBar.hide();
+    }
+  }
+
+  async applyActiveLineNumberColor(disabled: boolean): Promise<void> {
+    const cfg = vscode.workspace.getConfiguration('helix');
+    const setting = disabled ? '' : cfg.get<string>('activeLineNumberColor', 'auto').trim();
+    const desired =
+      !setting
+        ? ''
+        : setting.toLowerCase() === 'auto'
+          ? resolveThemeAccentLineNumberColor() ?? ''
+          : setting;
+
+    const wbCfg = vscode.workspace.getConfiguration('workbench');
+    const current = { ...(wbCfg.get<Record<string, unknown>>('colorCustomizations') ?? {}) };
+
+    if (desired) {
+      if (current['editorLineNumber.activeForeground'] === desired) return;
+      current['editorLineNumber.activeForeground'] = desired;
+      await wbCfg.update('colorCustomizations', current, vscode.ConfigurationTarget.Global);
+    } else if ('editorLineNumber.activeForeground' in current) {
+      delete current['editorLineNumber.activeForeground'];
+      await wbCfg.update('colorCustomizations', current, vscode.ConfigurationTarget.Global);
+    }
+  }
+
+  updateCursorLineHighlight(editor: vscode.TextEditor | undefined, disabled: boolean): void {
+    if (!editor) return;
+    const cfg = vscode.workspace.getConfiguration('helix');
+    if (disabled || !cfg.get<boolean>('highlightCursorLine', true)) {
+      editor.setDecorations(this.cursorLineDecoration, []);
+      return;
+    }
+    const seen = new Set<number>();
+    const lineRanges: vscode.Range[] = [];
+    for (const sel of editor.selections) {
+      const line = sel.active.line;
+      if (seen.has(line)) continue;
+      seen.add(line);
+      lineRanges.push(new vscode.Range(line, 0, line, 0));
+    }
+    editor.setDecorations(this.cursorLineDecoration, lineRanges);
   }
 
   refreshDecorationsFromSettings(): void {
@@ -276,8 +527,13 @@ export class HelixUI implements vscode.Disposable {
     if (this.messageTimer) clearTimeout(this.messageTimer);
     this.modeBar.dispose();
     this.hintBar.dispose();
+    this.diagBar.dispose();
     this.yankDecoration.dispose();
     this.secondarySelectionDecoration.dispose();
     this.searchPreviewDecoration.dispose();
+    this.cursorLineDecoration.dispose();
+    for (const dec of Object.values(this.diagDecorations)) {
+      dec.dispose();
+    }
   }
 }

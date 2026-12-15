@@ -155,6 +155,8 @@ export class VSCodeHost implements HostBridge {
         );
       });
       this.ui.updateSecondarySelections(editor, ranges, primaryIndex);
+      this.ui.updateCursorLineHighlight(editor, this.isDisabledCallback());
+      this.ui.updateDiagnostics(editor, this.isDisabledCallback());
     } finally {
       this.isInternalUpdate = false;
     }
