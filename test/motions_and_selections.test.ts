@@ -178,4 +178,13 @@ describe('Helix Selection Model & Motions', () => {
     }
     expect(host.selections[0].head).toBe(0);
   });
+
+  it('binds H and L to previous/next tab by default', async () => {
+    const { host, keys } = createTestHarness('hello');
+    await keys('H', 'L');
+    expect(host.executedHostCommands.map((c) => c.command)).toEqual([
+      'goto_previous_buffer',
+      'goto_next_buffer',
+    ]);
+  });
 });

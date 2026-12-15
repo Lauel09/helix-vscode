@@ -33,6 +33,8 @@ export class VSCodeHost implements HostBridge {
   previousEditorUri: vscode.Uri | undefined;
   lastModifiedDocumentUri: vscode.Uri | undefined;
   private activeEditorUri: vscode.Uri | undefined;
+  private lastActiveEditor: vscode.TextEditor | undefined;
+  private lastProgrammaticSnapshot: { uri: string; selections: vscode.Selection[] } | null = null;
 
   constructor(
     private readonly ui: HelixUI,
@@ -42,6 +44,7 @@ export class VSCodeHost implements HostBridge {
 
   trackActiveEditorChange(editor: vscode.TextEditor | undefined): void {
     if (!editor) return;
+    this.lastActiveEditor = editor;
     if (this.activeEditorUri && this.activeEditorUri.toString() !== editor.document.uri.toString()) {
       this.previousEditorUri = this.activeEditorUri;
     }
@@ -55,7 +58,15 @@ export class VSCodeHost implements HostBridge {
   }
 
   private get editor(): vscode.TextEditor | undefined {
-    return vscode.window.activeTextEditor;
+    const active = vscode.window.activeTextEditor;
+    if (active) {
+      this.lastActiveEditor = active;
+      return active;
+    }
+    if (this.lastActiveEditor && !this.lastActiveEditor.document.isClosed) {
+      return this.lastActiveEditor;
+    }
+    return undefined;
   }
 
   getUri(): string {
@@ -136,7 +147,7 @@ export class VSCodeHost implements HostBridge {
       const text = editor.document.getText();
       const isModal = this.engine.mode !== 'insert';
 
-      editor.selections = ordered.map((r) => {
+      const vsSelections = ordered.map((r) => {
         const len = Math.abs(r.head - r.anchor);
         // For single-character block cursors in Normal/Select mode, emit a 0-width VS Code
         // selection at the cursor character so VS Code draws ONE crisp block cursor directly on
@@ -154,12 +165,36 @@ export class VSCodeHost implements HostBridge {
           editor.document.positionAt(r.head),
         );
       });
+      this.lastProgrammaticSnapshot = {
+        uri: editor.document.uri.toString(),
+        selections: vsSelections,
+      };
+      editor.selections = vsSelections;
       this.ui.updateSecondarySelections(editor, ranges, primaryIndex);
       this.ui.updateCursorLineHighlight(editor, this.isDisabledCallback());
       this.ui.updateDiagnostics(editor, this.isDisabledCallback());
     } finally {
       this.isInternalUpdate = false;
     }
+  }
+
+  /**
+   * Returns true if `selections` on `uri` is the exact async echo of our own `setSelections()`.
+   * Any other change (including VS Code restoring a tab's saved scroll/cursor position with
+   * `e.kind === undefined`) returns false so the engine syncs the true cursor position!
+   */
+  isProgrammaticSelectionEcho(uri: string, selections: readonly vscode.Selection[]): boolean {
+    const snap = this.lastProgrammaticSnapshot;
+    if (!snap || snap.uri !== uri || snap.selections.length !== selections.length) {
+      return false;
+    }
+    return snap.selections.every(
+      (s, i) => s.anchor.isEqual(selections[i].anchor) && s.active.isEqual(selections[i].active),
+    );
+  }
+
+  clearProgrammaticSnapshot(): void {
+    this.lastProgrammaticSnapshot = null;
   }
 
   revealOffset(offset: number, align: 'default' | 'center' | 'top' | 'bottom' = 'default'): void {

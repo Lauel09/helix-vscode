@@ -208,6 +208,7 @@ export interface HostBridge {
 export interface HelixConfig {
   smartCaseSearch: boolean;
   wrapAroundSearch: boolean;
+  useSystemClipboard: boolean;
   textWidth: number;
   lineNumber: 'unchanged' | 'absolute' | 'relative';
   showWhichKey: boolean;

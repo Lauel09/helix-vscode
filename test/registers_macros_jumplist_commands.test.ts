@@ -156,4 +156,29 @@ j = { k = "normal_mode" }
     expect(engine.minorMode).toBeNull();
     expect(host.executedHostCommands.some((c) => c.command === 'vsplit')).toBe(true);
   });
+
+  it('unifies default register with system clipboard (v+y, Space+y, external paste, and multi-cursor)', async () => {
+    const { host, engine, keys } = createTestHarness('hello world');
+
+    // Visual/Select + y writes directly to OS clipboard and returns to Normal
+    await keys('v', 'e', 'y');
+    expect(engine.mode).toBe('normal');
+    expect(host.clipboard).toBe('hello');
+
+    // Visual/Select + Space y also writes to OS clipboard and returns to Normal
+    await keys('f', 'w', ';', 'v', 'e', ' ', 'y');
+    expect(engine.mode).toBe('normal');
+    expect(host.clipboard).toBe('world');
+
+    // External clipboard copy (e.g. from terminal) is immediately pasted by plain `p`
+    host.clipboard = ' CLAUDE';
+    await keys('g', 'l', 'p');
+    expect(host.doc.text).toBe('hello world CLAUDE');
+
+    // Multi-cursor yank & paste preserves per-selection values
+    const hMulti = createTestHarness('aaa bbb');
+    hMulti.host.promptQueue.push('\\w+');
+    await hMulti.keys('%', 's', 'y', 'p');
+    expect(hMulti.host.doc.text).toBe('aaaaaa bbbbbb');
+  });
 });

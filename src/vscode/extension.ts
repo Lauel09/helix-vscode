@@ -16,6 +16,7 @@ let menuController: HelixMenuController | undefined;
 let treeSitter: TreeSitterManager | undefined;
 let engine: HelixEngine | undefined;
 let host: VSCodeHost | undefined;
+let syncedEditorUri: string | undefined;
 let keyQueue: Promise<void> = Promise.resolve();
 
 function enqueueKeyWork(fn: () => Promise<void>): Promise<void> {
@@ -65,6 +66,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     merged = mergeUserConfig(merged, {
       smartCaseSearch: vsCfg.get<boolean>('smartCaseSearch', merged.smartCaseSearch),
       wrapAroundSearch: vsCfg.get<boolean>('wrapAroundSearch', merged.wrapAroundSearch),
+      useSystemClipboard: vsCfg.get<boolean>('useSystemClipboard', merged.useSystemClipboard),
       textWidth: vsCfg.get<number>('textWidth', merged.textWidth),
       lineNumber: vsCfg.get<'unchanged' | 'absolute' | 'relative'>('lineNumber', merged.lineNumber),
       showWhichKey: vsCfg.get<boolean>('showWhichKey', merged.showWhichKey),
@@ -97,22 +99,107 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   engine = new HelixEngine(host, initialConfig);
   host.engine = engine;
 
+  const computeNonTextTabContext = (): {
+    nonTextNav: boolean;
+    markdownPreview: boolean;
+  } => {
+    if (!extensionEnabled) {
+      return { nonTextNav: false, markdownPreview: false };
+    }
+    const activeTab = vscode.window.tabGroups.activeTabGroup?.activeTab;
+    if (!activeTab) {
+      // Empty editor group: allow Space f/b, Ctrl-w, etc.
+      return { nonTextNav: true, markdownPreview: false };
+    }
+    const input = activeTab.input;
+    // Standard text / diff tabs are handled by editorTextFocus
+    if (input instanceof vscode.TabInputText || input instanceof vscode.TabInputTextDiff) {
+      return { nonTextNav: false, markdownPreview: false };
+    }
+
+    // POLICY: Never allow Helix editor mode in VS Code's rich Markdown Editor (`vscode.markdown.editor`).
+    // Its closed EditContext webview causes severe lag and key-interception conflicts; leave it 100% native.
+    if (input instanceof vscode.TabInputCustom && input.viewType === 'vscode.markdown.editor') {
+      return { nonTextNav: false, markdownPreview: false };
+    }
+
+    const excluded = vscode.workspace
+      .getConfiguration('helix')
+      .get<string[]>('excludedWebviews', [
+        'claude',
+        'gemini',
+        'copilot',
+        'chat',
+        'vscode.markdown.editor',
+      ])
+      .map((s) => s.toLowerCase());
+
+    let viewType = '';
+    if (input instanceof vscode.TabInputWebview) {
+      viewType = input.viewType.toLowerCase();
+    } else if (input instanceof vscode.TabInputCustom) {
+      viewType = input.viewType.toLowerCase();
+    } else if (input instanceof vscode.TabInputNotebook || input instanceof vscode.TabInputNotebookDiff) {
+      viewType = input.notebookType.toLowerCase();
+    }
+
+    const label = activeTab.label.toLowerCase();
+    const isExcluded = excluded.some((sub) => sub && (viewType.includes(sub) || label.includes(sub)));
+    if (isExcluded) {
+      return { nonTextNav: false, markdownPreview: false };
+    }
+
+    const isMarkdownPreview =
+      viewType === 'vscode.markdown.preview.editor' ||
+      viewType.includes('markdown.preview') ||
+      viewType.includes('markdownpreview') ||
+      (input instanceof vscode.TabInputWebview && label.startsWith('preview '));
+
+    return { nonTextNav: true, markdownPreview: isMarkdownPreview };
+  };
+
+  const lastContextValues = new Map<string, boolean>();
+  const setContextIfChanged = (key: string, value: boolean) => {
+    if (lastContextValues.get(key) === value) return;
+    lastContextValues.set(key, value);
+    void vscode.commands.executeCommand('setContext', key, value);
+  };
+
+  let lastActiveTabSignature = '';
+  const getActiveTabSignature = (): string => {
+    const tab = vscode.window.tabGroups.activeTabGroup?.activeTab;
+    if (!tab) return 'empty';
+    const inp = tab.input;
+    if (inp instanceof vscode.TabInputText) return `text:${inp.uri.toString()}`;
+    if (inp instanceof vscode.TabInputTextDiff) return `diff:${inp.modified.toString()}`;
+    if (inp instanceof vscode.TabInputCustom) return `custom:${inp.viewType}:${inp.uri.toString()}`;
+    if (inp instanceof vscode.TabInputWebview) return `webview:${inp.viewType}:${tab.label}`;
+    if (inp instanceof vscode.TabInputNotebook) return `nb:${inp.notebookType}:${inp.uri.toString()}`;
+    return `other:${tab.label}`;
+  };
+
   const syncContextAndTypeSub = () => {
     if (!engine) return;
+    const { nonTextNav, markdownPreview } = computeNonTextTabContext();
     const isInsert = engine.mode === 'insert';
     const isNormal = engine.mode === 'normal';
     const isSelect = engine.mode === 'select';
     const activeModal = extensionEnabled && !isInsert;
 
-    void vscode.commands.executeCommand('setContext', 'helix.disabled', !extensionEnabled);
-    void vscode.commands.executeCommand('setContext', 'helix.insertMode', extensionEnabled && isInsert);
-    void vscode.commands.executeCommand('setContext', 'helix.normalMode', extensionEnabled && isNormal);
-    void vscode.commands.executeCommand('setContext', 'helix.selectMode', extensionEnabled && isSelect);
-    void vscode.commands.executeCommand('setContext', 'helix.activeModal', activeModal);
+    setContextIfChanged('helix.disabled', !extensionEnabled);
+    setContextIfChanged('helix.insertMode', extensionEnabled && isInsert);
+    setContextIfChanged('helix.normalMode', extensionEnabled && isNormal);
+    setContextIfChanged('helix.selectMode', extensionEnabled && isSelect);
+    setContextIfChanged('helix.activeModal', activeModal);
+    setContextIfChanged('helix.nonTextNavigation', nonTextNav);
+    setContextIfChanged('helix.markdownPreview', markdownPreview);
 
-    // Zero-latency Insert mode: detach `type` interception when in Insert mode (unless user mapped insert chords)
+    // Zero-latency Insert mode & zero overhead outside standard TextEditors:
+    // detach `type` interception whenever no TextEditor is active (including `vscode.markdown.editor`).
     const hasInsertBindings = Object.keys(engine.config.keys.insert).length > 0;
-    const needTypeSub = activeModal || (extensionEnabled && isInsert && hasInsertBindings);
+    const hasActiveTextEditor = Boolean(vscode.window.activeTextEditor);
+    const needTypeSub =
+      hasActiveTextEditor && (activeModal || (extensionEnabled && isInsert && hasInsertBindings));
 
     if (needTypeSub && !typeSub) {
       typeSub = vscode.commands.registerCommand('type', (args: { text: string }) => {
@@ -129,6 +216,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             syncContextAndTypeSub();
             return;
           }
+          ensureEditorSynced(vscode.window.activeTextEditor);
           await engine.handleKey(args.text);
           syncContextAndTypeSub();
         });
@@ -138,7 +226,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       typeSub = undefined;
     }
 
-    ui?.updateStatus(engine.getStatus(), !extensionEnabled);
+    if (markdownPreview) {
+      const previewStatus = {
+        ...engine.getStatus(),
+        mode: 'normal' as const,
+      };
+      ui?.updateStatus(previewStatus, !extensionEnabled);
+    } else {
+      ui?.updateStatus(engine.getStatus(), !extensionEnabled);
+    }
     ui?.applyEditorAppearance(
       vscode.window.activeTextEditor,
       engine.mode,
@@ -147,7 +243,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     );
     ui?.updateCursorLineHighlight(vscode.window.activeTextEditor, !extensionEnabled);
     ui?.updateDiagnostics(vscode.window.activeTextEditor, !extensionEnabled);
-    void ui?.applyActiveLineNumberColor(!extensionEnabled);
 
     menuController?.syncForMinorMode(extensionEnabled ? engine.minorMode : null, {
       enabled: extensionEnabled && engine.config.showWhichKey,
@@ -164,8 +259,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           if (!engine || !extensionEnabled) return;
           if (engine.minorMode !== null) {
             await engine.handleKey('Escape');
-            syncContextAndTypeSub();
           }
+          syncContextAndTypeSub();
         });
       },
     });
@@ -173,11 +268,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const syncFromEditor = (editor: vscode.TextEditor | undefined) => {
     if (!editor || !engine || !host || host.isInternalUpdate) return;
+    syncedEditorUri = editor.document.uri.toString();
     const ranges: HelixRange[] = editor.selections.map((s) => ({
       anchor: editor.document.offsetAt(s.anchor),
       head: editor.document.offsetAt(s.active),
     }));
     engine.syncSelectionsFromHost(ranges, 0);
+  };
+
+  const ensureEditorSynced = (editor: vscode.TextEditor | undefined) => {
+    if (!editor || !engine || !host) return;
+    const uri = editor.document.uri.toString();
+    if (uri !== syncedEditorUri) {
+      host.clearProgrammaticSnapshot();
+      syncFromEditor(editor);
+    }
   };
 
   // === Commands ===
@@ -187,6 +292,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('helix.key', (args?: { key?: string }) => {
       return enqueueKeyWork(async () => {
         if (!engine || !extensionEnabled || !args?.key) return;
+        ensureEditorSynced(vscode.window.activeTextEditor);
         await engine.handleKey(args.key);
         syncContextAndTypeSub();
       });
@@ -196,17 +302,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       extensionEnabled = true;
       syncFromEditor(vscode.window.activeTextEditor);
       syncContextAndTypeSub();
+      void ui?.applyActiveLineNumberColor(false);
     }),
 
     vscode.commands.registerCommand('helix.disable', () => {
       extensionEnabled = false;
       syncContextAndTypeSub();
+      void ui?.applyActiveLineNumberColor(true);
     }),
 
     vscode.commands.registerCommand('helix.toggle', () => {
       extensionEnabled = !extensionEnabled;
       if (extensionEnabled) syncFromEditor(vscode.window.activeTextEditor);
       syncContextAndTypeSub();
+      void ui?.applyActiveLineNumberColor(!extensionEnabled);
     }),
 
     vscode.commands.registerCommand('helix.reloadConfig', async () => {
@@ -214,6 +323,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       engine?.updateConfig(next);
       ui?.refreshDecorationsFromSettings();
       syncContextAndTypeSub();
+      void ui?.applyActiveLineNumberColor(!extensionEnabled);
       vscode.window.showInformationMessage('Helix: Configuration reloaded');
     }),
 
@@ -260,26 +370,41 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     // === Editor & Workspace Event Listeners ===
+    vscode.window.tabGroups.onDidChangeTabs(() => {
+      const sig = getActiveTabSignature();
+      if (sig === lastActiveTabSignature) return;
+      lastActiveTabSignature = sig;
+      syncContextAndTypeSub();
+    }),
+
+    vscode.window.tabGroups.onDidChangeTabGroups(() => {
+      const sig = getActiveTabSignature();
+      if (sig === lastActiveTabSignature) return;
+      lastActiveTabSignature = sig;
+      syncContextAndTypeSub();
+    }),
+
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       host?.trackActiveEditorChange(editor);
+      host?.clearProgrammaticSnapshot();
       if (editor) {
         if (cfg.get<boolean>('treeSitter.enabled', true)) {
           void treeSitter?.ensureLanguage(editor.document.languageId);
         }
         syncFromEditor(editor);
+      } else {
+        syncedEditorUri = undefined;
       }
       syncContextAndTypeSub();
     }),
 
     vscode.window.onDidChangeTextEditorSelection((e) => {
       if (e.textEditor !== vscode.window.activeTextEditor || !engine || !host) return;
-      // Ignore programmatic selection updates (e.kind === undefined) triggered by our own host,
-      // which fire asynchronously AFTER setSelections() returns and would otherwise race held keys!
-      const isExternalUserChange =
-        e.kind === vscode.TextEditorSelectionChangeKind.Mouse ||
-        (engine.mode === 'insert' && e.kind === vscode.TextEditorSelectionChangeKind.Keyboard) ||
-        (e.kind === vscode.TextEditorSelectionChangeKind.Command && !host.isInternalUpdate);
-      if (isExternalUserChange) {
+      const uri = e.textEditor.document.uri.toString();
+      // Ignore only exact async echoes of our own setSelections() call!
+      // Any other selection change (mouse clicks, external commands, AND VS Code restoring a
+      // tab's saved cursor/scroll position with e.kind === undefined) syncs immediately!
+      if (!host.isInternalUpdate && !host.isProgrammaticSelectionEcho(uri, e.selections)) {
         syncFromEditor(e.textEditor);
         ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
       }
@@ -302,6 +427,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     vscode.workspace.onDidChangeTextDocument((e) => {
+      if (!vscode.window.activeTextEditor && e.document.languageId === 'markdown') return;
       host?.trackDocumentModified(e.document);
       treeSitter?.invalidate(e.document.uri.toString());
       // Record inserted text during Insert mode for `.` repeat!
@@ -324,6 +450,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         engine?.updateConfig(next);
         ui?.refreshDecorationsFromSettings();
         syncContextAndTypeSub();
+        void ui?.applyActiveLineNumberColor(!extensionEnabled);
       }
     }),
 
@@ -337,7 +464,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     host.trackActiveEditorChange(vscode.window.activeTextEditor);
     syncFromEditor(vscode.window.activeTextEditor);
   }
+  lastActiveTabSignature = getActiveTabSignature();
   syncContextAndTypeSub();
+  void ui?.applyActiveLineNumberColor(!extensionEnabled);
 }
 
 export function deactivate(): void {

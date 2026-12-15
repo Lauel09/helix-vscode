@@ -660,14 +660,52 @@ export function rotateSelectionContents(
 }
 
 /**
- * Helix `o` (`open_below`) / `O` (`open_above`) preserving line indentation.
+ * Detect whether a line opens a new indented block (e.g. `fn main() {`, `if x {`, `def f():`, `case .A:`, `[`, `(`),
+ * ignoring trailing single-line comments.
+ */
+function lineOpensBlock(lineText: string): boolean {
+  // Strip trailing // or # comment (outside simple quotes)
+  let stripped = lineText;
+  let inQuote: string | null = null;
+  for (let i = 0; i < lineText.length; i++) {
+    const ch = lineText[i];
+    if (inQuote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === inQuote) {
+        inQuote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      inQuote = ch;
+    } else if (ch === '/' && lineText[i + 1] === '/') {
+      stripped = lineText.slice(0, i);
+      break;
+    } else if (ch === '#') {
+      stripped = lineText.slice(0, i);
+      break;
+    }
+  }
+  const trimmed = stripped.trimEnd();
+  if (!trimmed) return false;
+  const last = trimmed[trimmed.length - 1];
+  return last === '{' || last === '(' || last === '[' || last === ':';
+}
+
+/**
+ * Helix `o` (`open_below`) / `O` (`open_above`) with smart block-aware indentation
+ * respecting the file's detected `tabSize` and `insertSpaces`.
  */
 export function openNewLine(
   selections: SelectionSet,
   doc: TextDocumentModel,
   above: boolean,
   eol: '\n' | '\r\n' = '\n',
+  tabSize = 2,
+  insertSpaces = true,
 ): EditOutcome {
+  const indentUnit = insertSpaces ? ' '.repeat(tabSize) : '\t';
   const edits: TextEdit[] = [];
   const nextCarets: HelixRange[] = [];
   let shift = 0;
@@ -677,9 +715,14 @@ export function openNewLine(
     const line = doc.positionAt(cursor).line;
     const lineText = doc.lineText(line);
     const indentMatch = lineText.match(/^[ \t]*/);
-    const indent = indentMatch ? indentMatch[0] : '';
+    const baseIndent = indentMatch ? indentMatch[0] : '';
 
     if (above) {
+      // If opening above a closing delimiter and the previous line opens a block, indent inside it
+      let indent = baseIndent;
+      if (line > 0 && /^[}\])]/.test(lineText.trimStart()) && lineOpensBlock(doc.lineText(line - 1))) {
+        indent = baseIndent + indentUnit;
+      }
       const insertAt = doc.lineStart(line);
       const inserted = indent + eol;
       edits.push({ start: insertAt, end: insertAt, newText: inserted });
@@ -687,6 +730,7 @@ export function openNewLine(
       nextCarets.push({ anchor: caretPos, head: caretPos });
       shift += inserted.length;
     } else {
+      const indent = lineOpensBlock(lineText) ? baseIndent + indentUnit : baseIndent;
       const insertAt = doc.lineEnd(line);
       const inserted = eol + indent;
       edits.push({ start: insertAt, end: insertAt, newText: inserted });

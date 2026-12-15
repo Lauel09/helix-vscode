@@ -84,6 +84,30 @@ describe('Helix Editing & Multi-Cursor Operations', () => {
     expect(host.doc.text).toBe('function f() {\n  a b\n  \n}');
   });
 
+  it('auto-indents on `o` after block openers ({, :, [, () using file tabSize/insertSpaces', async () => {
+    // 4-space Denim-style file
+    const { host, engine, keys } = createTestHarness('fn main() {\n}');
+    host.tabSize = 4;
+    host.insertSpaces = true;
+
+    await keys('o');
+    expect(engine.mode).toBe('insert');
+    expect(host.doc.text).toBe('fn main() {\n    \n}');
+    expect(host.selections[0]).toEqual({ anchor: 16, head: 16 });
+
+    // Tab-indented file with comment after `{`
+    const hTab = createTestHarness('if ok { // enter\n}');
+    hTab.host.insertSpaces = false;
+    await hTab.keys('o');
+    expect(hTab.host.doc.text).toBe('if ok { // enter\n\t\n}');
+
+    // O above closing `}` when previous line opens a block also indents!
+    const hAbove = createTestHarness('fn main() {\n}');
+    hAbove.host.tabSize = 4;
+    await hAbove.keys('j', 'O');
+    expect(hAbove.host.doc.text).toBe('fn main() {\n    \n}');
+  });
+
   it('supports multi-cursor C, align (&), trim (_), rotate contents (Alt-( / Alt-)), and primary rotation', async () => {
     const { host, keys } = createTestHarness('a = 1\nlongName = 2\nxy = 3');
     // Select '=' on all 3 lines using % then s then =

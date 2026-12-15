@@ -121,6 +121,8 @@ export class HelixEngine {
   private lastRepeatable: LastRepeatable | null = null;
   private activeInsertSession: { prefixCommand: string; text: string } | null = null;
   private lastSearchDirection: 'next' | 'prev' = 'next';
+  private lastClipboardSyncText: string | null = null;
+  private lastClipboardSyncValues: string[] | null = null;
   private message: string | null = null;
   private messageSeverity: 'info' | 'warning' | 'error' = 'info';
 
@@ -947,10 +949,21 @@ export class HelixEngine {
       }
       case 'open_below':
       case 'open_above': {
-        const outcome = openNewLine(this.selections, doc, cmd === 'open_above', this.host.getEol());
-        this.mode = 'insert';
-        this.activeInsertSession = { prefixCommand: cmd, text: '' };
-        await this.applyOutcome(outcome, false);
+        const outcome = openNewLine(
+          this.selections,
+          doc,
+          cmd === 'open_above',
+          this.host.getEol(),
+          this.host.getTabSize(),
+          this.host.getInsertSpaces(),
+        );
+        const applied = await this.applyOutcome(outcome, false);
+        if (applied) {
+          this.mode = 'insert';
+          this.activeInsertSession = { prefixCommand: cmd, text: '' };
+        } else {
+          this.setMessage('Buffer is read-only', 'warning');
+        }
         return;
       }
 
@@ -968,12 +981,16 @@ export class HelixEngine {
       case 'change_selection':
       case 'change_selection_noyank': {
         const outcome = deleteSelections(this.selections, doc, true);
-        if (cmd === 'change_selection' && outcome.yanked) {
-          await this.writeRegister(register, outcome.yanked);
+        const applied = await this.applyOutcome(outcome, false);
+        if (applied) {
+          if (cmd === 'change_selection' && outcome.yanked) {
+            await this.writeRegister(register, outcome.yanked);
+          }
+          this.mode = 'insert';
+          this.activeInsertSession = { prefixCommand: cmd, text: '' };
+        } else {
+          this.setMessage('Buffer is read-only', 'warning');
         }
-        this.mode = 'insert';
-        this.activeInsertSession = { prefixCommand: cmd, text: '' };
-        await this.applyOutcome(outcome, false);
         return;
       }
       case 'yank': {
@@ -993,6 +1010,7 @@ export class HelixEngine {
           if (outcome.highlighted) this.host.flashRanges(outcome.highlighted);
           this.setMessage(`Yanked ${outcome.yanked.length} selection(s) to clipboard`);
         }
+        if (this.mode === 'select') this.mode = 'normal';
         return;
       }
       case 'yank_main_selection_to_clipboard': {
@@ -1000,6 +1018,7 @@ export class HelixEngine {
         await this.writeRegister('+', [primaryText]);
         this.host.flashRanges([{ start: rangeFrom(this.selections.primary), end: rangeTo(this.selections.primary) }]);
         this.setMessage('Yanked primary selection to clipboard');
+        if (this.mode === 'select') this.mode = 'normal';
         return;
       }
       case 'paste_after':
@@ -1576,7 +1595,14 @@ export class HelixEngine {
           const del = deleteSelections(this.selections, doc, true);
           await this.applyOutcome(del, false);
         } else if (prefix === 'open_below' || prefix === 'open_above') {
-          const opened = openNewLine(this.selections, doc, prefix === 'open_above', this.host.getEol());
+          const opened = openNewLine(
+            this.selections,
+            doc,
+            prefix === 'open_above',
+            this.host.getEol(),
+            this.host.getTabSize(),
+            this.host.getInsertSpaces(),
+          );
           await this.applyOutcome(opened, false);
         } else {
           const kindMap: Record<string, 'before' | 'after' | 'line_start' | 'line_end'> = {
@@ -1615,32 +1641,50 @@ export class HelixEngine {
   private async applyOutcome(
     outcome: { edits: TextEdit[]; nextSelections: SelectionSet },
     ensureBlock = true,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (outcome.edits.length > 0) {
-      await this.host.applyEdits(outcome.edits);
+      const ok = await this.host.applyEdits(outcome.edits);
+      if (!ok) return false;
     }
     const nextDoc = this.syncDocument();
     this.commitSelections(outcome.nextSelections.normalize(nextDoc, ensureBlock));
+    return true;
   }
 
   private async writeRegister(reg: string, values: string[]): Promise<void> {
     this.registers.write(reg, values);
-    if (reg === '+' || reg === '*') {
-      await this.host.writeClipboard(values.join(this.host.getEol()));
+    const syncClipboard =
+      reg === '+' || reg === '*' || (reg === '"' && this.config.useSystemClipboard);
+    if (syncClipboard) {
+      const joined = values.join(this.host.getEol());
+      this.lastClipboardSyncText = joined;
+      this.lastClipboardSyncValues = [...values];
+      this.registers.write('"', values);
+      this.registers.write('+', values);
+      await this.host.writeClipboard(joined);
     }
   }
 
   private async readRegister(reg: string): Promise<string[]> {
     const doc = this.syncDocument();
-    let clipboard: string | undefined;
-    if (reg === '+' || reg === '*') {
-      clipboard = await this.host.readClipboard();
+    const useClipboard =
+      reg === '+' || reg === '*' || (reg === '"' && this.config.useSystemClipboard);
+    if (useClipboard) {
+      const clipboard = await this.host.readClipboard();
+      // Preserve multi-selection array when clipboard hasn't changed externally since our last yank
+      if (
+        this.lastClipboardSyncText !== null &&
+        this.lastClipboardSyncValues !== null &&
+        clipboard === this.lastClipboardSyncText
+      ) {
+        return [...this.lastClipboardSyncValues];
+      }
+      return clipboard.length > 0 ? [clipboard] : [];
     }
     return this.registers.read(reg, {
       uri: this.host.getUri(),
       doc,
       selections: this.selections,
-      clipboard,
     });
   }
 

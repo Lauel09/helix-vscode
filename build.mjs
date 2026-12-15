@@ -57,10 +57,19 @@ function copyWasmAssets() {
   }
 }
 
+function copyMarkdownPreviewAssets() {
+  fs.mkdirSync(path.resolve('dist'), { recursive: true });
+  fs.copyFileSync(
+    path.resolve('src/markdown/preview.css'),
+    path.resolve('dist/markdown-preview.css'),
+  );
+}
+
 async function main() {
   copyWasmAssets();
+  copyMarkdownPreviewAssets();
 
-  const ctx = await esbuild.context({
+  const extCtx = await esbuild.context({
     entryPoints: ['src/vscode/extension.ts'],
     bundle: true,
     format: 'cjs',
@@ -74,12 +83,25 @@ async function main() {
     logLevel: 'info',
   });
 
+  const previewCtx = await esbuild.context({
+    entryPoints: ['src/markdown/preview-runtime.ts'],
+    bundle: true,
+    format: 'iife',
+    minify: production,
+    sourcemap: !production,
+    sourcesContent: false,
+    platform: 'browser',
+    target: 'es2022',
+    outfile: 'dist/markdown-preview.js',
+    logLevel: 'info',
+  });
+
   if (watch) {
-    await ctx.watch();
+    await Promise.all([extCtx.watch(), previewCtx.watch()]);
     console.log('[build] Watching for changes...');
   } else {
-    await ctx.rebuild();
-    await ctx.dispose();
+    await Promise.all([extCtx.rebuild(), previewCtx.rebuild()]);
+    await Promise.all([extCtx.dispose(), previewCtx.dispose()]);
   }
 }
 

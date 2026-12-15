@@ -56,13 +56,20 @@ function isChromaticHex(hex: string): boolean {
   return max - min >= 28;
 }
 
+let cachedThemeName: string | undefined;
+let cachedAccentColor: string | null | undefined;
+
 /**
  * Inspect the user's currently active VS Code color theme and derive a matching,
  * high-readability accent color for the active line number.
+ * Cached per theme name so disk I/O only runs once when the theme changes.
  */
 export function resolveThemeAccentLineNumberColor(): string | null {
   const activeThemeName = vscode.workspace.getConfiguration('workbench').get<string>('colorTheme', '').trim();
   if (!activeThemeName) return null;
+  if (cachedThemeName === activeThemeName && cachedAccentColor !== undefined) {
+    return cachedAccentColor;
+  }
 
   let themePath: string | null = null;
   for (const ext of vscode.extensions.all) {
@@ -80,13 +87,19 @@ export function resolveThemeAccentLineNumberColor(): string | null {
     if (themePath) break;
   }
 
-  if (!themePath) return null;
+  if (!themePath) {
+    cachedThemeName = activeThemeName;
+    cachedAccentColor = null;
+    return null;
+  }
   const colors = loadThemeColorsRecursive(themePath);
 
   // If the theme already defines a chromatic active line number color, respect it!
   const existingActive = colors['editorLineNumber.activeForeground'];
   if (existingActive && isChromaticHex(existingActive)) {
-    return existingActive.slice(0, 7);
+    cachedThemeName = activeThemeName;
+    cachedAccentColor = existingActive.slice(0, 7);
+    return cachedAccentColor;
   }
 
   // Otherwise pick the active theme's own natural accent color (in priority order)
@@ -104,9 +117,13 @@ export function resolveThemeAccentLineNumberColor(): string | null {
   for (const key of candidates) {
     const val = colors[key];
     if (val && isChromaticHex(val)) {
-      return val.slice(0, 7);
+      cachedThemeName = activeThemeName;
+      cachedAccentColor = val.slice(0, 7);
+      return cachedAccentColor;
     }
   }
 
+  cachedThemeName = activeThemeName;
+  cachedAccentColor = null;
   return null;
 }

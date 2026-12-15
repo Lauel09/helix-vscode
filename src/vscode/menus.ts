@@ -112,9 +112,9 @@ function buildItemsForMinorMode(minor: MinorMode): MinorMenuItem[] {
  */
 export class HelixMenuController implements vscode.Disposable {
   private activePicker: vscode.QuickPick<MinorMenuItem> | undefined;
+  private activeSuppressCancel: (() => void) | undefined;
   private activeMinorMode: MinorMode = null;
   private openTimer: NodeJS.Timeout | undefined;
-  private suppressedHide = false;
 
   syncForMinorMode(
     minor: MinorMode,
@@ -151,11 +151,13 @@ export class HelixMenuController implements vscode.Disposable {
       qp.matchOnDescription = false;
 
       let handled = false;
+      let suppressed = false;
 
       // Instant single-key dispatch — mimics native Helix's key popup!
       qp.onDidChangeValue((val) => {
         if (handled || val.length === 0) return;
         handled = true;
+        suppressed = true;
         const key = val.length === 1 ? val : val[val.length - 1];
         this.closeCurrent(true);
         options.onKey(key);
@@ -165,6 +167,7 @@ export class HelixMenuController implements vscode.Disposable {
       qp.onDidAccept(() => {
         if (handled) return;
         handled = true;
+        suppressed = true;
         const selected = qp.selectedItems[0];
         this.closeCurrent(true);
         if (selected) {
@@ -173,18 +176,21 @@ export class HelixMenuController implements vscode.Disposable {
       });
 
       qp.onDidHide(() => {
-        const wasSuppressed = this.suppressedHide;
         if (this.activePicker === qp) {
           this.activePicker = undefined;
+          this.activeSuppressCancel = undefined;
           this.activeMinorMode = null;
         }
         qp.dispose();
-        if (!handled && !wasSuppressed) {
+        if (!handled && !suppressed) {
           options.onCancel();
         }
       });
 
       this.activePicker = qp;
+      this.activeSuppressCancel = () => {
+        suppressed = true;
+      };
       qp.show();
     };
 
@@ -204,11 +210,12 @@ export class HelixMenuController implements vscode.Disposable {
     }
     if (this.activePicker) {
       const qp = this.activePicker;
+      const suppress = this.activeSuppressCancel;
       this.activePicker = undefined;
+      this.activeSuppressCancel = undefined;
       this.activeMinorMode = null;
-      this.suppressedHide = suppressCancel;
+      if (suppressCancel) suppress?.();
       qp.hide();
-      this.suppressedHide = false;
     } else {
       this.activeMinorMode = null;
     }

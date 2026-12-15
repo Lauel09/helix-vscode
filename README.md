@@ -64,12 +64,12 @@ defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false  # VS C
 ```
 Then restart VS Code / VSCodium.
 
-### Recommended Performance Setting
-```json
-"extensions.experimental.affinity": {
-  "lauel09.helix": 1
-}
-```
+### Markdown Support & Policy
+- **Standard `.md` Text Editor:** Full Helix modal editing (`Normal`, `Select`, `Insert`, multi-cursor, search, Tree-sitter).
+- **Markdown Preview (`markdown.preview` / `vscode.markdown.preview.editor`):** Full read-only Helix navigation (`h`/`j`/`k`/`l`, `w`/`b`/`e`/`W`/`B`/`E`, `I`/`A`/`gh`/`gs`/`gl`, `gg`/`ge`/`G`, `Ctrl-d`/`u`/`f`/`b`, `zt`/`zz`/`zb`, counts), live search (`/`/`?`/`n`/`N`/`*`/`Esc`), selection & yank (`v`/`x`/`%`/`y`), and `H`/`L`/`Space`/`Ctrl-w`.
+- **Rich Markdown Editor (`vscode.markdown.editor`):** **Helix editor mode is intentionally disallowed here.** VS Code's built-in `vscode.markdown.editor` runs a closed `EditContext` webview iframe that does not support synchronous modal key interception without typing conflicts or lag; Helix stays completely out of the way so native non-Helix VS Code editing works normally.
+
+> **Note:** Do not set `extensions.experimental.affinity` for `lauel09.helix` if you use Markdown Preview, as placing Helix in a separate extension host prevents VS Code's built-in Markdown extension from loading Helix's preview scripts.
 
 ## Development
 

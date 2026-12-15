@@ -13,6 +13,7 @@ export const DEFAULT_AUTO_PAIRS: Record<string, string> = {
 export const DEFAULT_CONFIG: HelixConfig = {
   smartCaseSearch: true,
   wrapAroundSearch: true,
+  useSystemClipboard: true,
   textWidth: 80,
   lineNumber: 'unchanged',
   showWhichKey: true,
@@ -30,6 +31,7 @@ export interface ParsedHelixToml {
   editor?: {
     'line-number'?: 'absolute' | 'relative';
     'text-width'?: number;
+    'default-yank-register'?: string;
     'shell'?: string[];
     'auto-pairs'?: boolean | Record<string, string>;
     search?: {
@@ -72,6 +74,11 @@ export function parseHelixConfigToml(tomlContent: string, base: HelixConfig = DE
     }
     if (typeof ed['text-width'] === 'number' && ed['text-width'] > 0) {
       result.textWidth = ed['text-width'];
+    }
+    if (ed['default-yank-register'] === '+' || ed['default-yank-register'] === '*') {
+      result.useSystemClipboard = true;
+    } else if (ed['default-yank-register'] === '"') {
+      result.useSystemClipboard = false;
     }
     if (Array.isArray(ed.shell) && ed.shell.every((s) => typeof s === 'string') && ed.shell.length > 0) {
       result.shell = [...ed.shell];

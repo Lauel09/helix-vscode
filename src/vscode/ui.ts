@@ -214,7 +214,14 @@ export class HelixUI implements vscode.Disposable {
       [vscode.DiagnosticSeverity.Hint]: [],
     };
 
-    const cursorLine = editor.selection.active.line;
+    const effectiveLine = (sel: vscode.Selection): number => {
+      if (!sel.isEmpty && sel.active.isEqual(sel.end) && sel.active.character === 0 && sel.active.line > 0) {
+        return sel.active.line - 1;
+      }
+      return sel.active.line;
+    };
+
+    const cursorLine = effectiveLine(editor.selection);
     const cursorLineDiags = byLine.get(cursorLine);
 
     if (displayMode === 'all-lines') {
@@ -249,7 +256,7 @@ export class HelixUI implements vscode.Disposable {
       }
     } else {
       // 'cursor-line' (Helix modern inline-diagnostics)
-      const cursorLines = new Set(editor.selections.map((s) => s.active.line));
+      const cursorLines = new Set(editor.selections.map(effectiveLine));
       for (const line of cursorLines) {
         const list = byLine.get(line);
         if (!list || list.length === 0 || line >= editor.document.lineCount) continue;
@@ -332,6 +339,10 @@ export class HelixUI implements vscode.Disposable {
     const seen = new Set<number>();
     const lineRanges: vscode.Range[] = [];
     for (const sel of editor.selections) {
+      // Don't paint cursor-line wash over active multi-char/line selections —
+      // extension backgrounds render above editor.selectionBackground and also
+      // land one line below on newline-terminated `x` selections.
+      if (!sel.isEmpty) continue;
       const line = sel.active.line;
       if (seen.has(line)) continue;
       seen.add(line);
