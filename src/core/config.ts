@@ -16,7 +16,7 @@ export const DEFAULT_CONFIG: HelixConfig = {
   textWidth: 80,
   lineNumber: 'unchanged',
   showWhichKey: true,
-  whichKeyDelayMs: 200,
+  whichKeyDelayMs: 0,
   shell: ['sh', '-c'],
   autoPairs: { ...DEFAULT_AUTO_PAIRS },
   keys: {

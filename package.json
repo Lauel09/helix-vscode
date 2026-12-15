@@ -2,7 +2,7 @@
   "name": "helix",
   "displayName": "Helix Editor for VS Code",
   "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "publisher": "lauel09",
   "author": "Siddharth Upadhyay",
   "license": "MIT",
@@ -705,8 +705,8 @@
         },
         "helix.whichKeyDelayMs": {
           "type": "number",
-          "default": 200,
-          "description": "Delay in milliseconds before showing the minor-mode key hint popup."
+          "default": 0,
+          "description": "Delay in milliseconds before showing the minor-mode key popup (0 = instant, matching native Helix)."
         },
         "helix.yankHighlightColor": {
           "type": "string",

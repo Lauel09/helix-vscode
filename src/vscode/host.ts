@@ -14,6 +14,7 @@ import {
   TreeSitterBridge,
   ViewportInfo,
 } from '../core/types';
+import { openHelixCommandPalette } from './menus';
 import { openHelixPrompt } from './prompt';
 import { HelixUI } from './ui';
 
@@ -392,7 +393,16 @@ export class VSCodeHost implements HostBridge {
       case 'global_search':
         await vscode.commands.executeCommand('workbench.action.findInFiles');
         return;
+      case 'debug_view':
+        await vscode.commands.executeCommand('workbench.view.debug');
+        return;
+      case 'last_picker':
+        await vscode.commands.executeCommand('workbench.action.quickOpen');
+        return;
       case 'command_palette':
+        await openHelixCommandPalette(this.engine);
+        return;
+      case 'vscode_command_palette':
         await vscode.commands.executeCommand('workbench.action.showCommands');
         return;
 

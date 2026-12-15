@@ -3,15 +3,16 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { DEFAULT_CONFIG, mergeUserConfig, parseHelixConfigToml } from '../core/config';
 import { HelixEngine } from '../core/engine';
-import { GOTO_MAP, MATCH_MAP, SPACE_MAP, UNIMPAIRED_NEXT_MAP, VIEW_MAP, WINDOW_MAP } from '../core/keymap';
 import { HelixConfig, HelixRange } from '../core/types';
 import { TreeSitterManager } from '../treesitter/provider';
 import { VSCodeHost } from './host';
+import { HelixMenuController, openHelixCommandPalette } from './menus';
 import { HelixUI } from './ui';
 
 let extensionEnabled = true;
 let typeSub: vscode.Disposable | undefined;
 let ui: HelixUI | undefined;
+let menuController: HelixMenuController | undefined;
 let treeSitter: TreeSitterManager | undefined;
 let engine: HelixEngine | undefined;
 let host: VSCodeHost | undefined;
@@ -27,6 +28,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   extensionEnabled = cfg.get<boolean>('enabled', true);
 
   ui = new HelixUI();
+  menuController = new HelixMenuController();
 
   // Initialize Tree-sitter WASM manager
   const wasmDirs = [
@@ -143,6 +145,27 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       engine.config.lineNumber,
       !extensionEnabled,
     );
+
+    menuController?.syncForMinorMode(extensionEnabled ? engine.minorMode : null, {
+      enabled: extensionEnabled && engine.config.showWhichKey,
+      delayMs: engine.config.whichKeyDelayMs,
+      onKey: (key) => {
+        void enqueueKeyWork(async () => {
+          if (!engine || !extensionEnabled) return;
+          await engine.handleKey(key);
+          syncContextAndTypeSub();
+        });
+      },
+      onCancel: () => {
+        void enqueueKeyWork(async () => {
+          if (!engine || !extensionEnabled) return;
+          if (engine.minorMode !== null) {
+            await engine.handleKey('Escape');
+            syncContextAndTypeSub();
+          }
+        });
+      },
+    });
   };
 
   const syncFromEditor = (editor: vscode.TextEditor | undefined) => {
@@ -157,6 +180,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // === Commands ===
   context.subscriptions.push(
     ui,
+    menuController,
     vscode.commands.registerCommand('helix.key', (args?: { key?: string }) => {
       return enqueueKeyWork(async () => {
         if (!engine || !extensionEnabled || !args?.key) return;
@@ -227,24 +251,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     vscode.commands.registerCommand('helix.showKeyHints', async () => {
-      const items: vscode.QuickPickItem[] = [
-        { label: 'Goto Mode (g)', kind: vscode.QuickPickItemKind.Separator },
-        ...Object.entries(GOTO_MAP).map(([k, v]) => ({ label: `g ${k}`, description: v.label })),
-        { label: 'Match & Surround (m)', kind: vscode.QuickPickItemKind.Separator },
-        ...Object.entries(MATCH_MAP).map(([k, v]) => ({ label: `m ${k}`, description: v.label })),
-        { label: 'Space Leader (Space)', kind: vscode.QuickPickItemKind.Separator },
-        ...Object.entries(SPACE_MAP).map(([k, v]) => ({ label: `Space ${k}`, description: v.label })),
-        { label: 'View Mode (z / Z)', kind: vscode.QuickPickItemKind.Separator },
-        ...Object.entries(VIEW_MAP).map(([k, v]) => ({ label: `z ${k}`, description: v.label })),
-        { label: 'Window Mode (Ctrl-w)', kind: vscode.QuickPickItemKind.Separator },
-        ...Object.entries(WINDOW_MAP).map(([k, v]) => ({ label: `C-w ${k}`, description: v.label })),
-        { label: 'Unimpaired ([ / ])', kind: vscode.QuickPickItemKind.Separator },
-        ...Object.entries(UNIMPAIRED_NEXT_MAP).map(([k, v]) => ({ label: `] ${k} / [ ${k}`, description: v.label })),
-      ];
-      await vscode.window.showQuickPick(items, {
-        title: 'Helix Editor Keymap Reference',
-        placeHolder: 'Filter Helix bindings...',
-      });
+      if (!engine) return;
+      await openHelixCommandPalette(engine);
+      syncContextAndTypeSub();
     }),
 
     // === Editor & Workspace Event Listeners ===
@@ -311,6 +320,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 export function deactivate(): void {
   typeSub?.dispose();
   typeSub = undefined;
+  menuController?.dispose();
+  menuController = undefined;
   treeSitter?.dispose();
   treeSitter = undefined;
   ui?.dispose();

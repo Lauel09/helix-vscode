@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildHelixCommandCatalog } from '../src/core/catalog';
 import { parseHelixConfigToml } from '../src/core/config';
 import { createTestHarness } from './mock_host';
 
@@ -124,5 +125,35 @@ j = { k = "normal_mode" }
     expect(engine.mode).toBe('insert');
     await keys('j', 'k');
     expect(engine.mode).toBe('normal');
+  });
+
+  it('populates Helix command palette catalog (Space ?) and chains Space -> Window minor modes', async () => {
+    const catalog = buildHelixCommandCatalog();
+    expect(catalog.length).toBeGreaterThan(120);
+    expect(catalog[0].name).toBe('no_op');
+
+    const moveLeft = catalog.find((c) => c.name === 'move_char_left');
+    expect(moveLeft?.bindings).toContain('h');
+    expect(moveLeft?.bindings).toContain('<left>');
+
+    const filePicker = catalog.find((c) => c.name === 'file_picker');
+    expect(filePicker?.bindings).toContain('Space f');
+
+    const sortCmd = catalog.find((c) => c.name === ':sort');
+    expect(sortCmd?.kind).toBe('typable');
+
+    // Verify Space -> ? invokes command_palette, and Space -> w chains into window minor mode
+    const { host, engine, keys } = createTestHarness('hello');
+    await keys(' ');
+    expect(engine.minorMode).toBe('space');
+    await keys('?');
+    expect(engine.minorMode).toBeNull();
+    expect(host.executedHostCommands.some((c) => c.command === 'command_palette')).toBe(true);
+
+    await keys(' ', 'w');
+    expect(engine.minorMode).toBe('window');
+    await keys('v');
+    expect(engine.minorMode).toBeNull();
+    expect(host.executedHostCommands.some((c) => c.command === 'vsplit')).toBe(true);
   });
 });
