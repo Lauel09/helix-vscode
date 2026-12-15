@@ -2,10 +2,15 @@
   "name": "helix",
   "displayName": "Helix Editor for VS Code",
   "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "lauel09",
   "author": "Siddharth Upadhyay",
   "license": "MIT",
+  "icon": "assets/icon.png",
+  "galleryBanner": {
+    "color": "#161320",
+    "theme": "dark"
+  },
   "homepage": "https://github.com/Lauel09/helix-vscode#readme",
   "repository": {
     "type": "git",
@@ -35,6 +40,107 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "colors": [
+      {
+        "id": "helix.normalModeBackground",
+        "description": "Status bar badge background in Helix Normal mode.",
+        "defaults": {
+          "dark": "#5b3cc4",
+          "light": "#6d4aff",
+          "highContrast": "#5b3cc4"
+        }
+      },
+      {
+        "id": "helix.normalModeForeground",
+        "description": "Status bar badge foreground in Helix Normal mode.",
+        "defaults": {
+          "dark": "#f5f3ff",
+          "light": "#ffffff",
+          "highContrast": "#ffffff"
+        }
+      },
+      {
+        "id": "helix.insertModeBackground",
+        "description": "Status bar badge background in Helix Insert mode.",
+        "defaults": {
+          "dark": "#0284c7",
+          "light": "#0369a1",
+          "highContrast": "#0284c7"
+        }
+      },
+      {
+        "id": "helix.insertModeForeground",
+        "description": "Status bar badge foreground in Helix Insert mode.",
+        "defaults": {
+          "dark": "#f0f9ff",
+          "light": "#ffffff",
+          "highContrast": "#ffffff"
+        }
+      },
+      {
+        "id": "helix.selectModeBackground",
+        "description": "Status bar badge background in Helix Select mode.",
+        "defaults": {
+          "dark": "#c026d3",
+          "light": "#a21caf",
+          "highContrast": "#c026d3"
+        }
+      },
+      {
+        "id": "helix.selectModeForeground",
+        "description": "Status bar badge foreground in Helix Select mode.",
+        "defaults": {
+          "dark": "#fdf4ff",
+          "light": "#ffffff",
+          "highContrast": "#ffffff"
+        }
+      },
+      {
+        "id": "helix.yankHighlightBackground",
+        "description": "Flash highlight color when yanking selections.",
+        "defaults": {
+          "dark": "#a78bfa66",
+          "light": "#7c3aed44",
+          "highContrast": "#a78bfa99"
+        }
+      },
+      {
+        "id": "helix.secondarySelectionBackground",
+        "description": "Highlight background for secondary selections in multi-cursor mode.",
+        "defaults": {
+          "dark": "#38bdf833",
+          "light": "#0284c733",
+          "highContrast": "#38bdf866"
+        }
+      },
+      {
+        "id": "helix.secondarySelectionBorder",
+        "description": "Border color for secondary selections in multi-cursor mode.",
+        "defaults": {
+          "dark": "#38bdf888",
+          "light": "#0284c788",
+          "highContrast": "#38bdf8cc"
+        }
+      },
+      {
+        "id": "helix.searchPreviewBackground",
+        "description": "Live regex search match highlight background.",
+        "defaults": {
+          "dark": "#f59e0b55",
+          "light": "#f59e0b55",
+          "highContrast": "#f59e0b88"
+        }
+      },
+      {
+        "id": "helix.searchPreviewBorder",
+        "description": "Live regex search match highlight border.",
+        "defaults": {
+          "dark": "#fbbf24cc",
+          "light": "#d97706cc",
+          "highContrast": "#fbbf24ff"
+        }
+      }
+    ],
     "commands": [
       {
         "command": "helix.enable",

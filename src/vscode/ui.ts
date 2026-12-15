@@ -63,29 +63,53 @@ export class HelixUI implements vscode.Disposable {
     this.hintBar.hide();
 
     const cfg = vscode.workspace.getConfiguration('helix');
+    const customYank = cfg.get<string>('yankHighlightColor', '').trim();
+    const customSec = cfg.get<string>('secondarySelectionColor', '').trim();
     this.yankDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: cfg.get<string>('yankHighlightColor', 'rgba(248, 243, 171, 0.45)'),
+      backgroundColor:
+        customYank && customYank !== 'rgba(248, 243, 171, 0.45)'
+          ? customYank
+          : new vscode.ThemeColor('helix.yankHighlightBackground'),
+      borderRadius: '2px',
     });
     this.secondarySelectionDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: cfg.get<string>('secondarySelectionColor', 'rgba(130, 170, 255, 0.25)'),
-      border: '1px solid rgba(130, 170, 255, 0.5)',
+      backgroundColor:
+        customSec && customSec !== 'rgba(130, 170, 255, 0.25)'
+          ? customSec
+          : new vscode.ThemeColor('helix.secondarySelectionBackground'),
+      border: '1px solid',
+      borderColor: new vscode.ThemeColor('helix.secondarySelectionBorder'),
+      borderRadius: '2px',
     });
     this.searchPreviewDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: 'rgba(255, 200, 60, 0.35)',
-      border: '1px solid rgba(255, 200, 60, 0.85)',
+      backgroundColor: new vscode.ThemeColor('helix.searchPreviewBackground'),
+      border: '1px solid',
+      borderColor: new vscode.ThemeColor('helix.searchPreviewBorder'),
+      borderRadius: '2px',
     });
   }
 
   refreshDecorationsFromSettings(): void {
     const cfg = vscode.workspace.getConfiguration('helix');
+    const customYank = cfg.get<string>('yankHighlightColor', '').trim();
+    const customSec = cfg.get<string>('secondarySelectionColor', '').trim();
     this.yankDecoration.dispose();
     this.secondarySelectionDecoration.dispose();
     this.yankDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: cfg.get<string>('yankHighlightColor', 'rgba(248, 243, 171, 0.45)'),
+      backgroundColor:
+        customYank && customYank !== 'rgba(248, 243, 171, 0.45)'
+          ? customYank
+          : new vscode.ThemeColor('helix.yankHighlightBackground'),
+      borderRadius: '2px',
     });
     this.secondarySelectionDecoration = vscode.window.createTextEditorDecorationType({
-      backgroundColor: cfg.get<string>('secondarySelectionColor', 'rgba(130, 170, 255, 0.25)'),
-      border: '1px solid rgba(130, 170, 255, 0.5)',
+      backgroundColor:
+        customSec && customSec !== 'rgba(130, 170, 255, 0.25)'
+          ? customSec
+          : new vscode.ThemeColor('helix.secondarySelectionBackground'),
+      border: '1px solid',
+      borderColor: new vscode.ThemeColor('helix.secondarySelectionBorder'),
+      borderRadius: '2px',
     });
   }
 
@@ -126,10 +150,19 @@ export class HelixUI implements vscode.Disposable {
 
     if (status.recordingMacro || status.messageSeverity === 'error') {
       this.modeBar.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
-    } else if (status.mode === 'select' || status.messageSeverity === 'warning') {
+      this.modeBar.color = new vscode.ThemeColor('statusBarItem.errorForeground');
+    } else if (status.messageSeverity === 'warning') {
       this.modeBar.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+      this.modeBar.color = new vscode.ThemeColor('statusBarItem.warningForeground');
+    } else if (status.mode === 'select') {
+      this.modeBar.backgroundColor = new vscode.ThemeColor('helix.selectModeBackground');
+      this.modeBar.color = new vscode.ThemeColor('helix.selectModeForeground');
+    } else if (status.mode === 'insert') {
+      this.modeBar.backgroundColor = new vscode.ThemeColor('helix.insertModeBackground');
+      this.modeBar.color = new vscode.ThemeColor('helix.insertModeForeground');
     } else {
-      this.modeBar.backgroundColor = undefined;
+      this.modeBar.backgroundColor = new vscode.ThemeColor('helix.normalModeBackground');
+      this.modeBar.color = new vscode.ThemeColor('helix.normalModeForeground');
     }
 
     // Update live which-key hints for minor modes
