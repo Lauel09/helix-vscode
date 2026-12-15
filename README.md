@@ -11,6 +11,11 @@ Selection-first multi-cursor editing • Real `web-tree-sitter` WASM AST motions
 [![Open VSX Version](https://img.shields.io/open-vsx/v/lauel09/helix?color=7c3aed&label=Open%20VSX)](https://open-vsx.org/extension/lauel09/helix)
 [![License: MIT](https://img.shields.io/badge/license-MIT-38bdf8.svg)](LICENSE)
 
+<br />
+<br />
+
+<img src="assets/showcase.png" alt="Helix Editor for VS Code — Denim code with active line highlight and inline Helix diagnostics" width="100%" />
+
 </div>
 
 ---
@@ -63,6 +68,14 @@ defaults write com.vscodium ApplePressAndHoldEnabled -bool false   # VSCodium
 defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false  # VS Code
 ```
 Then restart VS Code / VSCodium.
+
+### Learning Hints
+Helix periodically shows a clean, theme-native floating card in the top-right empty area of the editor (180+ curated tips) that auto-hides after a comfortable reading time and pauses during Insert mode. Run **Helix: Show Next Tip** anytime, or disable immediately in `settings.json`:
+```json
+{
+  "helix.learningHints.enabled": false
+}
+```
 
 ### Markdown Support & Policy
 - **Standard `.md` Text Editor:** Full Helix modal editing (`Normal`, `Select`, `Insert`, multi-cursor, search, Tree-sitter).

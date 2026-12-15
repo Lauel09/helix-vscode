@@ -7,12 +7,14 @@ import { HelixConfig, HelixRange } from '../core/types';
 import { TreeSitterManager } from '../treesitter/provider';
 import { VSCodeHost } from './host';
 import { HelixMenuController, openHelixCommandPalette } from './menus';
+import { HelixTipsController } from './tips';
 import { HelixUI } from './ui';
 
 let extensionEnabled = true;
 let typeSub: vscode.Disposable | undefined;
 let ui: HelixUI | undefined;
 let menuController: HelixMenuController | undefined;
+let tipsController: HelixTipsController | undefined;
 let treeSitter: TreeSitterManager | undefined;
 let engine: HelixEngine | undefined;
 let host: VSCodeHost | undefined;
@@ -98,6 +100,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const initialConfig = await loadConfig();
   engine = new HelixEngine(host, initialConfig);
   host.engine = engine;
+  tipsController = new HelixTipsController(
+    () => extensionEnabled,
+    () => engine?.mode === 'insert',
+  );
 
   const computeNonTextTabContext = (): {
     nonTextNav: boolean;
@@ -289,6 +295,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(
     ui,
     menuController,
+    tipsController,
     vscode.commands.registerCommand('helix.key', (args?: { key?: string }) => {
       return enqueueKeyWork(async () => {
         if (!engine || !extensionEnabled || !args?.key) return;
@@ -303,12 +310,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncFromEditor(vscode.window.activeTextEditor);
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(false);
+      tipsController?.refreshFromConfig();
     }),
 
     vscode.commands.registerCommand('helix.disable', () => {
       extensionEnabled = false;
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(true);
+      tipsController?.refreshFromConfig();
     }),
 
     vscode.commands.registerCommand('helix.toggle', () => {
@@ -316,6 +325,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (extensionEnabled) syncFromEditor(vscode.window.activeTextEditor);
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
+      tipsController?.refreshFromConfig();
     }),
 
     vscode.commands.registerCommand('helix.reloadConfig', async () => {
@@ -369,6 +379,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncContextAndTypeSub();
     }),
 
+    vscode.commands.registerCommand('helix.showNextTip', () => {
+      tipsController?.showNext(true);
+    }),
+
+    vscode.commands.registerCommand('helix.dismissLearningHint', () => {
+      tipsController?.dismiss(true);
+    }),
+
+    vscode.commands.registerCommand('helix.toggleLearningHints', async () => {
+      const vsCfg = vscode.workspace.getConfiguration('helix');
+      const next = !vsCfg.get<boolean>('learningHints.enabled', true);
+      await vsCfg.update('learningHints.enabled', next, vscode.ConfigurationTarget.Global);
+      tipsController?.refreshFromConfig();
+      vscode.window.showInformationMessage(`Helix: Learning hints ${next ? 'enabled' : 'disabled'}`);
+    }),
+
     // === Editor & Workspace Event Listeners ===
     vscode.window.tabGroups.onDidChangeTabs(() => {
       const sig = getActiveTabSignature();
@@ -396,6 +422,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         syncedEditorUri = undefined;
       }
       syncContextAndTypeSub();
+      tipsController?.rerender();
     }),
 
     vscode.window.onDidChangeTextEditorSelection((e) => {
@@ -423,6 +450,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
       if (e.textEditor === vscode.window.activeTextEditor) {
         ui?.updateDiagnostics(e.textEditor, !extensionEnabled);
+        tipsController?.rerender();
       }
     }),
 
@@ -451,6 +479,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ui?.refreshDecorationsFromSettings();
         syncContextAndTypeSub();
         void ui?.applyActiveLineNumberColor(!extensionEnabled);
+        tipsController?.refreshFromConfig();
       }
     }),
 
@@ -474,6 +503,8 @@ export function deactivate(): void {
   typeSub = undefined;
   menuController?.dispose();
   menuController = undefined;
+  tipsController?.dispose();
+  tipsController = undefined;
   treeSitter?.dispose();
   treeSitter = undefined;
   ui?.dispose();

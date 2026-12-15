@@ -185,6 +185,14 @@
       {
         "command": "helix.showKeyHints",
         "title": "Helix: Show Keymap Cheatsheet"
+      },
+      {
+        "command": "helix.showNextTip",
+        "title": "Helix: Show Next Tip"
+      },
+      {
+        "command": "helix.toggleLearningHints",
+        "title": "Helix: Toggle Learning Hints"
       }
     ],
     "keybindings": [
@@ -911,6 +919,24 @@
           "type": "number",
           "default": 0,
           "description": "Delay in milliseconds before showing the minor-mode key popup (0 = instant, matching native Helix)."
+        },
+        "helix.learningHints.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show periodic, theme-native floating Helix learning cards in the top-right empty area of the editor that auto-hide after a comfortable reading duration."
+        },
+        "helix.learningHints.intervalSeconds": {
+          "type": "number",
+          "default": 90,
+          "minimum": 15,
+          "description": "Seconds between automatic floating Helix learning cards."
+        },
+        "helix.learningHints.readingWpm": {
+          "type": "number",
+          "default": 160,
+          "minimum": 80,
+          "maximum": 400,
+          "description": "Assumed reading speed (words per minute) used to auto-calculate how long each learning hint stays visible before hiding."
         },
         "helix.yankHighlightColor": {
           "type": "string",
