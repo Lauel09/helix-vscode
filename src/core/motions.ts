@@ -69,11 +69,204 @@ export function moveVertical(
 }
 
 /**
- * Helix word motion (`w`, `W`, `e`, `E`, `b`, `B`).
- * Matches `helix-core/src/movement.rs`:
- * - Normal mode creates a new selection spanning the moved word segment.
- * - Select mode (`extend = true`) preserves the existing anchor and moves head.
+ * Exact port of native Helix `helix-core/src/movement.rs` (`word_move`, `range_to_target`, `reached_target`).
+ * Handles `w`, `e`, `b`, `W`, `E`, `B`, `Alt-w`, `Alt-e`, `Alt-b` faithfully across punctuation,
+ * single-character tokens (like `.` in `install.den`), newlines, and repeated key presses!
  */
+export type WordMotionTarget =
+  | 'next_word_start'
+  | 'next_word_end'
+  | 'prev_word_start'
+  | 'next_long_word_start'
+  | 'next_long_word_end'
+  | 'prev_long_word_start'
+  | 'next_sub_word_start'
+  | 'next_sub_word_end'
+  | 'prev_sub_word_start';
+
+function isLineEnding(ch: string): boolean {
+  return ch === '\n' || ch === '\r';
+}
+
+function isWhitespace(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || /\s/.test(ch);
+}
+
+function isWordBoundary(a: string, b: string): boolean {
+  return categorizeChar(a, false) !== categorizeChar(b, false);
+}
+
+function isLongWordBoundary(a: string, b: string): boolean {
+  const ca = categorizeChar(a, false);
+  const cb = categorizeChar(b, false);
+  if ((ca === 'word' && cb === 'punctuation') || (ca === 'punctuation' && cb === 'word')) {
+    return false;
+  }
+  return ca !== cb;
+}
+
+function isSubWordBoundary(a: string, b: string, dir: 'forward' | 'backward'): boolean {
+  const ca = categorizeChar(a, false);
+  const cb = categorizeChar(b, false);
+  if (ca === 'word' && cb === 'word') {
+    if ((a === '_') !== (b === '_')) return true;
+    const isLower = (c: string) => c >= 'a' && c <= 'z';
+    const isUpper = (c: string) => c >= 'A' && c <= 'Z';
+    if (dir === 'forward') return isLower(a) && isUpper(b);
+    return isUpper(a) && isLower(b);
+  }
+  return ca !== cb;
+}
+
+function reachedWordTarget(target: WordMotionTarget, prevCh: string, nextCh: string): boolean {
+  switch (target) {
+    case 'next_word_start':
+      return isWordBoundary(prevCh, nextCh) && (isLineEnding(nextCh) || !isWhitespace(nextCh));
+    case 'next_word_end':
+    case 'prev_word_start':
+      return isWordBoundary(prevCh, nextCh) && (!isWhitespace(prevCh) || isLineEnding(nextCh));
+    case 'next_long_word_start':
+      return isLongWordBoundary(prevCh, nextCh) && (isLineEnding(nextCh) || !isWhitespace(nextCh));
+    case 'next_long_word_end':
+    case 'prev_long_word_start':
+      return isLongWordBoundary(prevCh, nextCh) && (!isWhitespace(prevCh) || isLineEnding(nextCh));
+    case 'next_sub_word_start':
+      return (
+        isSubWordBoundary(prevCh, nextCh, 'forward') &&
+        (isLineEnding(nextCh) || !(isWhitespace(nextCh) || nextCh === '_'))
+      );
+    case 'next_sub_word_end':
+      return (
+        isSubWordBoundary(prevCh, nextCh, 'forward') &&
+        (!(isWhitespace(prevCh) || prevCh === '_') || isLineEnding(nextCh))
+      );
+    case 'prev_sub_word_start':
+      return (
+        isSubWordBoundary(prevCh, nextCh, 'backward') &&
+        (!(isWhitespace(prevCh) || prevCh === '_') || isLineEnding(nextCh))
+      );
+  }
+}
+
+function rangeToWordTarget(doc: TextDocumentModel, origin: HelixRange, target: WordMotionTarget): HelixRange {
+  const isPrev =
+    target === 'prev_word_start' ||
+    target === 'prev_long_word_start' ||
+    target === 'prev_sub_word_start';
+
+  const len = doc.length;
+  let anchor = origin.anchor;
+  let head = origin.head;
+
+  // Read character immediately behind `head` in the motion direction
+  const peekPrev = (idx: number): string | null => {
+    if (isPrev) {
+      return idx < len ? doc.charAt(idx) : null;
+    }
+    return idx > 0 ? doc.charAt(idx - 1) : null;
+  };
+
+  // Read character immediately ahead of `head` in the motion direction
+  const peekNext = (idx: number): string | null => {
+    if (isPrev) {
+      return idx > 0 ? doc.charAt(idx - 1) : null;
+    }
+    return idx < len ? doc.charAt(idx) : null;
+  };
+
+  const step = (idx: number): number => (isPrev ? Math.max(0, idx - 1) : Math.min(len, idx + 1));
+
+  let prevCh = peekPrev(head);
+
+  // Skip any initial newline characters (exact match to Helix movement.rs)
+  let skippedNewline = false;
+  while (true) {
+    const ch = peekNext(head);
+    if (ch !== null && isLineEnding(ch)) {
+      prevCh = ch;
+      head = step(head);
+      skippedNewline = true;
+    } else {
+      break;
+    }
+  }
+  if (skippedNewline && prevCh !== null && isLineEnding(prevCh)) {
+    anchor = head;
+  }
+
+  const headStart = head;
+  while (true) {
+    const nextCh = peekNext(head);
+    if (nextCh === null) break;
+
+    if (prevCh === null || reachedWordTarget(target, prevCh, nextCh)) {
+      if (head === headStart) {
+        anchor = head;
+      } else {
+        break;
+      }
+    }
+    prevCh = nextCh;
+    head = step(head);
+  }
+
+  return { anchor, head };
+}
+
+function wordMoveSingle(
+  doc: TextDocumentModel,
+  range: HelixRange,
+  count: number,
+  target: WordMotionTarget,
+  extend: boolean,
+): HelixRange {
+  const isPrev =
+    target === 'prev_word_start' ||
+    target === 'prev_long_word_start' ||
+    target === 'prev_sub_word_start';
+
+  const len = doc.length;
+  if (len === 0) return { anchor: 0, head: 0 };
+
+  // Special-case early-out at document edges
+  if ((isPrev && range.head === 0) || (!isPrev && range.head >= len)) {
+    return range;
+  }
+
+  // Exact Helix block-cursor preparation from `helix-core/src/movement.rs::word_move`
+  let startRange: HelixRange;
+  if (isPrev) {
+    if (range.anchor < range.head) {
+      startRange = { anchor: range.head, head: doc.prevCharOffset(range.head) };
+    } else {
+      startRange = { anchor: doc.nextCharOffset(range.head), head: range.head };
+    }
+  } else {
+    if (range.anchor < range.head) {
+      startRange = { anchor: doc.prevCharOffset(range.head), head: range.head };
+    } else {
+      startRange = { anchor: range.head, head: doc.nextCharOffset(range.head) };
+    }
+  }
+
+  let current = startRange;
+  for (let i = 0; i < count; i++) {
+    const next = rangeToWordTarget(doc, current, target);
+    if (next.anchor === current.anchor && next.head === current.head) {
+      break;
+    }
+    current = next;
+  }
+
+  if (extend) {
+    // Extend original selection anchor to the new target cursor
+    const targetCursor = rangeCursor(current, doc);
+    return putCursor(range, targetCursor, true, doc);
+  }
+
+  return current;
+}
+
 export function moveWordMotion(
   selections: SelectionSet,
   doc: TextDocumentModel,
@@ -82,109 +275,24 @@ export function moveWordMotion(
   count: number,
   extend: boolean,
 ): SelectionSet {
-  return selections.map((r) => {
-    let current = r;
-    for (let i = 0; i < count; i++) {
-      current = stepSingleWord(current, doc, kind, longWord, extend);
-    }
-    return current;
-  }, doc);
-}
+  const target: WordMotionTarget =
+    kind === 'next_start'
+      ? longWord
+        ? 'next_long_word_start'
+        : 'next_word_start'
+      : kind === 'next_end'
+        ? longWord
+          ? 'next_long_word_end'
+          : 'next_word_end'
+        : longWord
+          ? 'prev_long_word_start'
+          : 'prev_word_start';
 
-function stepSingleWord(
-  r: HelixRange,
-  doc: TextDocumentModel,
-  kind: 'next_start' | 'next_end' | 'prev_start',
-  longWord: boolean,
-  extend: boolean,
-): HelixRange {
-  const len = doc.length;
-  if (len === 0) return { anchor: 0, head: 0 };
-
-  if (kind === 'next_start') {
-    // If already a multi-char forward selection (not extending), advance from head;
-    // for a 1-char block cursor, start at the cursor character itself!
-    const isMultiCharForward = isForward(r) && r.head > doc.nextCharOffset(r.anchor);
-    const startPos = isMultiCharForward && !extend ? r.head : rangeCursor(r, doc);
-    let pos = Math.min(startPos, len);
-    if (pos >= len) return r;
-
-    const segStart = extend ? r.anchor : pos;
-    // If starting on a newline, cross newlines first
-    if (categorizeChar(doc.charAt(pos), longWord) === 'newline') {
-      pos = doc.nextCharOffset(pos);
-      while (pos < len && categorizeChar(doc.charAt(pos), longWord) === 'whitespace') {
-        pos = doc.nextCharOffset(pos);
-      }
-      return { anchor: segStart, head: Math.max(pos, doc.nextCharOffset(startPos)) };
-    }
-
-    const startCat = categorizeChar(doc.charAt(pos), longWord);
-    // Advance over same category (word or punctuation)
-    if (startCat !== 'whitespace') {
-      while (pos < len && categorizeChar(doc.charAt(pos), longWord) === startCat) {
-        pos = doc.nextCharOffset(pos);
-      }
-    }
-    // Advance over trailing horizontal whitespace
-    while (pos < len && categorizeChar(doc.charAt(pos), longWord) === 'whitespace') {
-      pos = doc.nextCharOffset(pos);
-    }
-
-    const head = Math.min(len, Math.max(pos, doc.nextCharOffset(startPos)));
-    return extend ? { anchor: r.anchor, head } : { anchor: startPos, head };
-  }
-
-  if (kind === 'next_end') {
-    const isMultiCharForward = isForward(r) && r.head > doc.nextCharOffset(r.anchor);
-    const startPos = isMultiCharForward && !extend ? r.head : rangeCursor(r, doc);
-    let pos = Math.min(startPos, len);
-    if (pos >= len) return r;
-
-    // Skip whitespace & newlines first
-    while (pos < len) {
-      const cat = categorizeChar(doc.charAt(pos), longWord);
-      if (cat !== 'whitespace' && cat !== 'newline') break;
-      pos = doc.nextCharOffset(pos);
-    }
-    if (pos >= len) {
-      return extend ? { anchor: r.anchor, head: len } : { anchor: startPos, head: len };
-    }
-
-    const cat = categorizeChar(doc.charAt(pos), longWord);
-    while (pos < len && categorizeChar(doc.charAt(pos), longWord) === cat) {
-      pos = doc.nextCharOffset(pos);
-    }
-    return extend ? { anchor: r.anchor, head: pos } : { anchor: startPos, head: pos };
-  }
-
-  // prev_start (`b` / `B`)
-  const cursor = !isForward(r) && r.anchor > r.head && !extend ? r.head : rangeCursor(r, doc);
-  let pos = cursor;
-  if (pos <= 0) return extend ? { anchor: r.anchor, head: 0 } : pointRange(0, doc);
-
-  const anchorEnd = extend ? r.anchor : pos;
-  pos = doc.prevCharOffset(pos);
-
-  // Skip whitespace and newlines backwards
-  while (pos > 0) {
-    const cat = categorizeChar(doc.charAt(pos), longWord);
-    if (cat !== 'whitespace' && cat !== 'newline') break;
-    pos = doc.prevCharOffset(pos);
-  }
-
-  const cat = categorizeChar(doc.charAt(pos), longWord);
-  if (cat !== 'whitespace' && cat !== 'newline') {
-    while (pos > 0 && categorizeChar(doc.charAt(doc.prevCharOffset(pos)), longWord) === cat) {
-      pos = doc.prevCharOffset(pos);
-    }
-  }
-
-  return extend ? { anchor: r.anchor, head: pos } : { anchor: Math.max(anchorEnd, doc.nextCharOffset(pos)), head: pos };
+  return selections.map((r) => wordMoveSingle(doc, r, count, target, extend), doc);
 }
 
 /**
- * Subword motions (`Alt-w`, `Alt-e`, `Alt-b`) — handles camelCase, PascalCase, snake_case!
+ * Subword motions (`Alt-w`, `Alt-e`, `Alt-b`) — exact Helix port for camelCase & snake_case.
  */
 export function moveSubWordMotion(
   selections: SelectionSet,
@@ -193,56 +301,14 @@ export function moveSubWordMotion(
   count: number,
   extend: boolean,
 ): SelectionSet {
-  const isUpper = (c: string) => /[A-Z]/.test(c);
-  const isLower = (c: string) => /[a-z]/.test(c);
-  const isDigit = (c: string) => /[0-9]/.test(c);
-  const isSubWordChar = (c: string) => /[A-Za-z0-9]/.test(c);
+  const target: WordMotionTarget =
+    kind === 'next_start'
+      ? 'next_sub_word_start'
+      : kind === 'next_end'
+        ? 'next_sub_word_end'
+        : 'prev_sub_word_start';
 
-  const isBoundaryForward = (i: number): boolean => {
-    if (i <= 0 || i >= doc.length) return true;
-    const prev = doc.charAt(i - 1);
-    const cur = doc.charAt(i);
-    if (!isSubWordChar(prev) && isSubWordChar(cur)) return true;
-    if (isSubWordChar(prev) && !isSubWordChar(cur)) return true;
-    if (isLower(prev) && isUpper(cur)) return true;
-    if (isUpper(prev) && isUpper(cur) && i + 1 < doc.length && isLower(doc.charAt(i + 1))) return true;
-    if (isDigit(prev) !== isDigit(cur) && isSubWordChar(prev) && isSubWordChar(cur)) return true;
-    return false;
-  };
-
-  return selections.map((r) => {
-    let cur = r;
-    for (let step = 0; step < count; step++) {
-      const isMultiCharForward = isForward(cur) && cur.head > doc.nextCharOffset(cur.anchor);
-      if (kind === 'next_start') {
-        const start = isMultiCharForward && !extend ? cur.head : rangeCursor(cur, doc);
-        let p = start;
-        if (p >= doc.length) break;
-        p++;
-        while (p < doc.length && !isBoundaryForward(p)) p++;
-        while (p < doc.length && (doc.charAt(p) === '_' || doc.charAt(p) === ' ' || doc.charAt(p) === '\t')) p++;
-        cur = extend ? { anchor: cur.anchor, head: p } : { anchor: start, head: p };
-      } else if (kind === 'next_end') {
-        const start = isMultiCharForward && !extend ? cur.head : rangeCursor(cur, doc);
-        let p = start;
-        while (p < doc.length && !isSubWordChar(doc.charAt(p))) p++;
-        if (p < doc.length) {
-          p++;
-          while (p < doc.length && isSubWordChar(doc.charAt(p)) && !isBoundaryForward(p)) p++;
-        }
-        cur = extend ? { anchor: cur.anchor, head: p } : { anchor: start, head: p };
-      } else {
-        const start = !isForward(cur) && cur.anchor > cur.head && !extend ? cur.head : rangeCursor(cur, doc);
-        let p = start;
-        if (p <= 0) break;
-        p--;
-        while (p > 0 && !isSubWordChar(doc.charAt(p))) p--;
-        while (p > 0 && isSubWordChar(doc.charAt(p - 1)) && !isBoundaryForward(p)) p--;
-        cur = extend ? { anchor: cur.anchor, head: p } : { anchor: Math.max(start, p + 1), head: p };
-      }
-    }
-    return cur;
-  }, doc);
+  return selections.map((r) => wordMoveSingle(doc, r, count, target, extend), doc);
 }
 
 /**

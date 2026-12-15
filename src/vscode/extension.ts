@@ -15,6 +15,12 @@ let ui: HelixUI | undefined;
 let treeSitter: TreeSitterManager | undefined;
 let engine: HelixEngine | undefined;
 let host: VSCodeHost | undefined;
+let keyQueue: Promise<void> = Promise.resolve();
+
+function enqueueKeyWork(fn: () => Promise<void>): Promise<void> {
+  keyQueue = keyQueue.then(fn, fn);
+  return keyQueue;
+}
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('helix');
@@ -107,21 +113,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const needTypeSub = activeModal || (extensionEnabled && isInsert && hasInsertBindings);
 
     if (needTypeSub && !typeSub) {
-      typeSub = vscode.commands.registerCommand('type', async (args: { text: string }) => {
-        if (!engine || !extensionEnabled) {
-          await vscode.commands.executeCommand('default:type', args);
-          return;
-        }
-        if (engine.mode === 'insert') {
-          const consumed = await engine.handleKey(args.text);
-          if (!consumed) {
+      typeSub = vscode.commands.registerCommand('type', (args: { text: string }) => {
+        return enqueueKeyWork(async () => {
+          if (!engine || !extensionEnabled) {
             await vscode.commands.executeCommand('default:type', args);
+            return;
           }
+          if (engine.mode === 'insert') {
+            const consumed = await engine.handleKey(args.text);
+            if (!consumed) {
+              await vscode.commands.executeCommand('default:type', args);
+            }
+            syncContextAndTypeSub();
+            return;
+          }
+          await engine.handleKey(args.text);
           syncContextAndTypeSub();
-          return;
-        }
-        await engine.handleKey(args.text);
-        syncContextAndTypeSub();
+        });
       });
     } else if (!needTypeSub && typeSub) {
       typeSub.dispose();
@@ -149,11 +157,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   // === Commands ===
   context.subscriptions.push(
     ui,
-    vscode.commands.registerCommand('helix.key', async (args?: { key?: string }) => {
-      if (!engine || !extensionEnabled || !args?.key) return;
-      syncFromEditor(vscode.window.activeTextEditor);
-      await engine.handleKey(args.key);
-      syncContextAndTypeSub();
+    vscode.commands.registerCommand('helix.key', (args?: { key?: string }) => {
+      return enqueueKeyWork(async () => {
+        if (!engine || !extensionEnabled || !args?.key) return;
+        await engine.handleKey(args.key);
+        syncContextAndTypeSub();
+      });
     }),
 
     vscode.commands.registerCommand('helix.enable', () => {
@@ -251,11 +260,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     vscode.window.onDidChangeTextEditorSelection((e) => {
-      if (e.textEditor === vscode.window.activeTextEditor) {
+      if (e.textEditor !== vscode.window.activeTextEditor || !engine || !host) return;
+      // Ignore programmatic selection updates (e.kind === undefined) triggered by our own host,
+      // which fire asynchronously AFTER setSelections() returns and would otherwise race held keys!
+      const isExternalUserChange =
+        e.kind === vscode.TextEditorSelectionChangeKind.Mouse ||
+        (engine.mode === 'insert' && e.kind === vscode.TextEditorSelectionChangeKind.Keyboard) ||
+        (e.kind === vscode.TextEditorSelectionChangeKind.Command && !host.isInternalUpdate);
+      if (isExternalUserChange) {
         syncFromEditor(e.textEditor);
-        if (engine && !host?.isInternalUpdate) {
-          ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
-        }
+        ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
       }
     }),
 

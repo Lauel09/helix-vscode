@@ -127,18 +127,32 @@ export class VSCodeHost implements HostBridge {
 
     this.isInternalUpdate = true;
     try {
-      // VS Code treats selections[0] as the primary selection!
+      // VS Code treats selections[0] as the primary selection.
       const ordered: HelixRange[] = [
         ranges[primaryIndex] ?? ranges[0],
         ...ranges.filter((_, idx) => idx !== primaryIndex),
       ];
-      editor.selections = ordered.map(
-        (r) =>
-          new vscode.Selection(
-            editor.document.positionAt(r.anchor),
-            editor.document.positionAt(r.head),
-          ),
-      );
+      const text = editor.document.getText();
+      const isModal = this.engine.mode !== 'insert';
+
+      editor.selections = ordered.map((r) => {
+        const len = Math.abs(r.head - r.anchor);
+        // For single-character block cursors in Normal/Select mode, emit a 0-width VS Code
+        // selection at the cursor character so VS Code draws ONE crisp block cursor directly on
+        // that char instead of a 2-char highlight + single-char selectionHighlight spam across the file!
+        if (isModal && len <= 1) {
+          const cursorOffset =
+            r.head > r.anchor
+              ? Math.max(0, r.head - (r.head >= 2 && text[r.head - 2] === '\r' && text[r.head - 1] === '\n' ? 2 : 1))
+              : Math.min(r.head, text.length);
+          const pos = editor.document.positionAt(cursorOffset);
+          return new vscode.Selection(pos, pos);
+        }
+        return new vscode.Selection(
+          editor.document.positionAt(r.anchor),
+          editor.document.positionAt(r.head),
+        );
+      });
       this.ui.updateSecondarySelections(editor, ranges, primaryIndex);
     } finally {
       this.isInternalUpdate = false;

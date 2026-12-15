@@ -56,6 +56,14 @@ All visual accents expose standard VS Code `workbench.colorCustomizations` token
 - `helix.secondarySelectionBackground` / `helix.secondarySelectionBorder`
 - `helix.searchPreviewBackground` / `helix.searchPreviewBorder`
 
+### macOS Key Repeat (Holding `h/j/k/l/w/b/W`)
+To let held motion keys repeat smoothly on macOS instead of triggering Press-and-Hold accent popups:
+```sh
+defaults write com.vscodium ApplePressAndHoldEnabled -bool false   # VSCodium
+defaults write com.microsoft.VSCode ApplePressAndHoldEnabled -bool false  # VS Code
+```
+Then restart VS Code / VSCodium.
+
 ### Recommended Performance Setting
 ```json
 "extensions.experimental.affinity": {

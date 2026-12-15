@@ -2,7 +2,7 @@
   "name": "helix",
   "displayName": "Helix Editor for VS Code",
   "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "lauel09",
   "author": "Siddharth Upadhyay",
   "license": "MIT",

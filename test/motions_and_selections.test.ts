@@ -130,4 +130,52 @@ describe('Helix Selection Model & Motions', () => {
     await keys('%');
     expect(host.getPrimarySelectedText()).toBe('para1 a\npara1 b\n\npara2 a\n\npara3 a');
   });
+
+  it('moves past `.` in `install.den` with `w`, repeats `W` across lines, and repeats `b` all the way back', async () => {
+    const text = [
+      '//   denim run editor/install.den -- --os macos --editor vscodium',
+      '//   denim run editor/install.den -- --help',
+    ].join('\n');
+    const { host, engine, keys } = createTestHarness(text);
+
+    // Place cursor precisely on `.` in `install.den` on line 1
+    const dotOffset = text.indexOf('.');
+    engine.syncSelectionsFromHost([{ anchor: dotOffset, head: dotOffset }], 0);
+    expect(host.doc.charAt(dotOffset)).toBe('.');
+
+    // Pressing `w` on `.` MUST move forward to `den ` (not get stuck on `.`!)
+    await keys('w');
+    expect(host.getPrimarySelectedText()).toBe('den ');
+
+    await keys('w');
+    expect(host.getPrimarySelectedText()).toBe('-- ');
+
+    await keys('w');
+    expect(host.getPrimarySelectedText()).toBe('--');
+
+    await keys('w');
+    expect(host.getPrimarySelectedText()).toBe('os ');
+
+    // Repeated `W` marches smoothly across entire line AND across newline into line 2!
+    await keys('g', 'g');
+    const longWords: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      await keys('W');
+      longWords.push(host.getPrimarySelectedText());
+    }
+    expect(longWords).toContain('editor/install.den ');
+    expect(longWords).toContain('vscodium');
+    expect(longWords).toContain('--help');
+
+    // Repeated `b` marches continuously all the way back to offset 0 without getting stuck!
+    let prevHead = host.selections[0].head;
+    let steps = 0;
+    while (host.selections[0].head > 0 && steps < 40) {
+      await keys('b');
+      expect(host.selections[0].head).toBeLessThan(prevHead);
+      prevHead = host.selections[0].head;
+      steps++;
+    }
+    expect(host.selections[0].head).toBe(0);
+  });
 });
