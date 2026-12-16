@@ -2,6 +2,11 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.0.10] - 2026-12-16
+
+### Added
+- **Clean selection-first visuals (`helix.disableSelectionHighlight`, default `true`):** Automatically disables VS Code's `editor.selectionHighlight` while Helix is active so word/motion selections (`w`, `b`, `e`, `f`, `t`) don't flash-highlight every matching substring (like `"the"`) across the file, while keeping LSP symbol highlighting (`editor.occurrencesHighlight`) intact. Cleanly saves and restores your previous setting when disabled.
+
 ## [1.0.9] - 2026-12-16
 
 ### Fixed

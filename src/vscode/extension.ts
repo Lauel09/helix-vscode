@@ -430,6 +430,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void ui?.applyActiveLineNumberColor(false);
       void ui?.applySmoothCursor(false, context.globalState);
       void ui?.applyEditContextGuard(false, context.globalState);
+      void ui?.applySelectionHighlightGuard(false, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -439,6 +440,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void ui?.applyActiveLineNumberColor(true);
       void ui?.applySmoothCursor(true, context.globalState);
       void ui?.applyEditContextGuard(true, context.globalState);
+      void ui?.applySelectionHighlightGuard(true, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -449,6 +451,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
       void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
       void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
+      void ui?.applySelectionHighlightGuard(!extensionEnabled, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -460,6 +463,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
       void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
       void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
+      void ui?.applySelectionHighlightGuard(!extensionEnabled, context.globalState);
       vscode.window.showInformationMessage('Helix: Configuration reloaded');
     }),
 
@@ -672,6 +676,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         void ui?.applyActiveLineNumberColor(!extensionEnabled);
         void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
         void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
+        void ui?.applySelectionHighlightGuard(!extensionEnabled, context.globalState);
         tipsController?.refreshFromConfig();
       }
     }),
@@ -691,6 +696,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   void ui?.applyActiveLineNumberColor(!extensionEnabled);
   void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
   void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
+  void ui?.applySelectionHighlightGuard(!extensionEnabled, context.globalState);
 }
 
 export function deactivate(): void {

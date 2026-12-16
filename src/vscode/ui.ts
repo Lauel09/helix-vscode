@@ -59,6 +59,7 @@ const THEME_COLORS = {
 
 const SAVED_SMOOTH_CARET_KEY = 'helix.savedSmoothCaretAnimation';
 const SAVED_EDIT_CONTEXT_KEY = 'helix.savedEditContext';
+const SAVED_SELECTION_HIGHLIGHT_KEY = 'helix.savedSelectionHighlight';
 
 type DiagDisplayMode = 'cursor-line' | 'all-lines' | 'top-right' | 'off';
 
@@ -66,6 +67,7 @@ interface CachedUISettings {
   highlightCursorLine: boolean;
   smoothCursor: boolean;
   disableEditContext: boolean;
+  disableSelectionHighlight: boolean;
   inlineDiagnostics: DiagDisplayMode;
   inlineDiagnosticsMaxSev: number;
   showWhichKey: boolean;
@@ -256,6 +258,7 @@ export class HelixUI implements vscode.Disposable {
       highlightCursorLine: cfg.get<boolean>('highlightCursorLine', true),
       smoothCursor: cfg.get<boolean>('smoothCursor', true),
       disableEditContext: cfg.get<boolean>('disableEditContext', true),
+      disableSelectionHighlight: cfg.get<boolean>('disableSelectionHighlight', true),
       inlineDiagnostics: cfg.get<DiagDisplayMode>('inlineDiagnostics', 'cursor-line'),
       inlineDiagnosticsMaxSev: maxSevNum,
       showWhichKey: cfg.get<boolean>('showWhichKey', true),
@@ -577,6 +580,38 @@ export class HelixUI implements vscode.Disposable {
         const restoreVal = saved === null ? undefined : saved;
         if (currentGlobal !== restoreVal) {
           await edCfg.update('editContext', restoreVal, vscode.ConfigurationTarget.Global);
+        }
+      }
+    }
+  }
+
+  /**
+   * Disable VS Code's `editor.selectionHighlight` while Helix is active so selection-first
+   * motions (`w`, `b`, `e`, `f`, `t`) don't flash-highlight every matching substring in the file
+   * (while keeping semantic LSP `editor.occurrencesHighlight` intact). Cleanly saves and restores
+   * the user's original setting when disabled.
+   */
+  async applySelectionHighlightGuard(disabled: boolean, globalState: vscode.Memento): Promise<void> {
+    const wantDisable = !disabled && this.settings.disableSelectionHighlight;
+    const edCfg = vscode.workspace.getConfiguration('editor');
+    const inspected = edCfg.inspect<boolean>('selectionHighlight');
+    const currentGlobal = inspected?.globalValue;
+
+    if (wantDisable) {
+      if (currentGlobal !== false) {
+        const alreadySaved = globalState.get<boolean | null | undefined>(SAVED_SELECTION_HIGHLIGHT_KEY);
+        if (alreadySaved === undefined) {
+          await globalState.update(SAVED_SELECTION_HIGHLIGHT_KEY, currentGlobal ?? null);
+        }
+        await edCfg.update('selectionHighlight', false, vscode.ConfigurationTarget.Global);
+      }
+    } else {
+      const saved = globalState.get<boolean | null | undefined>(SAVED_SELECTION_HIGHLIGHT_KEY);
+      if (saved !== undefined) {
+        await globalState.update(SAVED_SELECTION_HIGHLIGHT_KEY, undefined);
+        const restoreVal = saved === null ? undefined : saved;
+        if (currentGlobal !== restoreVal) {
+          await edCfg.update('selectionHighlight', restoreVal, vscode.ConfigurationTarget.Global);
         }
       }
     }
