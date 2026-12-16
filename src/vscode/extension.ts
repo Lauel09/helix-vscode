@@ -19,6 +19,7 @@ let treeSitter: TreeSitterManager | undefined;
 let engine: HelixEngine | undefined;
 let host: VSCodeHost | undefined;
 let syncedEditorUri: string | undefined;
+let insertSelectionsDirty = false;
 let keyQueue: Promise<void> = Promise.resolve();
 
 function enqueueKeyWork(fn: () => Promise<void>): Promise<void> {
@@ -263,6 +264,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             return;
           }
           if (engine.mode === 'insert') {
+            ensureEditorSynced(vscode.window.activeTextEditor);
             const consumed = await engine.handleKey(text);
             if (!consumed) {
               await vscode.commands.executeCommand('default:type', args);
@@ -376,6 +378,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const syncFromEditor = (editor: vscode.TextEditor | undefined) => {
     if (!editor || !engine || !host || host.isInternalUpdate) return;
     syncedEditorUri = editor.document.uri.toString();
+    insertSelectionsDirty = false;
     const ranges: HelixRange[] = editor.selections.map((s) => ({
       anchor: editor.document.offsetAt(s.anchor),
       head: editor.document.offsetAt(s.active),
@@ -386,8 +389,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const ensureEditorSynced = (editor: vscode.TextEditor | undefined) => {
     if (!editor || !engine || !host) return;
     const uri = editor.document.uri.toString();
-    if (uri !== syncedEditorUri) {
-      host.clearProgrammaticSnapshot();
+    if (uri !== syncedEditorUri || insertSelectionsDirty) {
+      if (uri !== syncedEditorUri) {
+        host.clearProgrammaticSnapshot();
+      }
       syncFromEditor(editor);
     }
   };
@@ -469,6 +474,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     vscode.commands.registerCommand('helix.openCommandPrompt', async () => {
       if (!engine) return;
+      ensureEditorSynced(vscode.window.activeTextEditor);
       await engine.executeCommand('command_mode');
       syncContextAndTypeSub();
     }),
@@ -505,6 +511,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     vscode.commands.registerCommand('helix.showKeyHints', async () => {
       if (!engine) return;
+      ensureEditorSynced(vscode.window.activeTextEditor);
       await openHelixCommandPalette(engine);
       syncContextAndTypeSub();
     }),
@@ -568,6 +575,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         syncFromEditor(editor);
       } else {
         syncedEditorUri = undefined;
+        insertSelectionsDirty = false;
       }
       syncContextAndTypeSub();
       tipsController?.rerender();
@@ -579,6 +587,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Ignore exact async echoes of our own setSelections() call — setSelections() already
       // synchronously updated secondary selections, cursor-line highlight, and diagnostics!
       if (host.isInternalUpdate || host.isProgrammaticSelectionEcho(uri, e.selections)) {
+        return;
+      }
+      // Zero-overhead single-cursor Insert mode typing: defer full-document sync and engine
+      // selection normalization until Insert mode exits or a Helix command runs.
+      if (engine.mode === 'insert' && e.selections.length === 1 && engine.selections.length === 1) {
+        insertSelectionsDirty = true;
+        ui?.updateCursorLineHighlight(e.textEditor, !extensionEnabled);
+        ui?.updateDiagnostics(e.textEditor, !extensionEnabled);
         return;
       }
       syncFromEditor(e.textEditor);
@@ -622,7 +638,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!vscode.window.activeTextEditor && e.document.languageId === 'markdown') return;
       host?.trackDocumentModified(e.document);
       const uri = e.document.uri.toString();
-      if (treeSitter && e.contentChanges.length > 0) {
+      if (treeSitter?.hasCachedTree(uri) && e.contentChanges.length > 0) {
         if (e.contentChanges.length > 32) {
           treeSitter.evict(uri);
         } else {

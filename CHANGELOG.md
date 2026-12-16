@@ -2,6 +2,13 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.0.11] - 2026-12-16
+
+### Changed
+- **Zero-overhead Insert mode typing:** Single-cursor typing in Insert mode defers full-document `getText()` / line-start recomputation and engine selection sync until Insert mode exits or a Helix command runs, keeping typing instant even in very large files.
+- **Zero-alloc Tree-sitter edit fast path:** Added `hasCachedTree()` guard in `onDidChangeTextDocument` so edits in documents without a parsed AST (including Markdown) skip allocating edit descriptors entirely.
+- **Explicit Rich Markdown Editor keybinding guards:** Added `!markdownEditorFocus && activeCustomEditorId != 'vscode.markdown.editor'` to all `helix.nonTextNavigation` keybindings (`H`, `L`, `g`, `Space`, `Ctrl-w`, `Escape`) so VSCodium/VS Code's built-in WYSIWYG Markdown Editor stays 100% isolated.
+
 ## [1.0.10] - 2026-12-16
 
 ### Added

@@ -177,6 +177,11 @@ export class TreeSitterManager implements TreeSitterBridge {
     return removed;
   }
 
+  /** Fast check to avoid allocating edit descriptors for documents with no parsed AST. */
+  hasCachedTree(uri: string): boolean {
+    return this.treeCache.has(uri);
+  }
+
   /**
    * Apply an incremental edit directly to the cached AST so the next parse reuses
    * unchanged subtrees instead of re-parsing the entire file from scratch.
