@@ -70,24 +70,31 @@ describe('Helix learning tips catalog & rotator', () => {
     expect(nextCycleFirst).not.toBe(firstCycle[firstCycle.length - 1]);
   });
 
-  it('scales learning card dimensions proportionally to viewport size and keeps header/body flush', () => {
-    const withMinimap = buildTipCardLayout(true);
-    const withoutMinimap = buildTipCardLayout(false);
+  it('scales learning card dimensions proportionally to viewport size and adapts cleanly to sidebar and splits', () => {
+    const sidebarClosed = buildTipCardLayout(true, 1, false);
+    const sidebarOpen = buildTipCardLayout(true, 1, true);
+    const withoutMinimap = buildTipCardLayout(false, 1, false);
+    const splitView = buildTipCardLayout(true, 2, true);
 
-    // Viewport-proportional sizing via clamp + vw/vh (no fixed 500px/48px desktop lock)
-    expect(withMinimap.width).toMatch(/^clamp\(.*vw.*vh.*\)$/);
-    expect(withMinimap.headerHeight).toMatch(/^clamp\(.*vw.*vh.*\)$/);
-    expect(withMinimap.headerCss).toContain(`width: ${withMinimap.width};`);
-    expect(withMinimap.bodyCss).toContain(`width: ${withMinimap.width};`);
-    expect(withMinimap.headerCss).toContain(`height: ${withMinimap.headerHeight};`);
-    expect(withMinimap.bodyCss).toContain(`top: ${withMinimap.headerHeight};`);
-    expect(withMinimap.headerCss).toContain('font-size: clamp(');
-    expect(withMinimap.bodyCss).toContain('font-size: clamp(');
+    // Viewport-proportional sizing via clamp + vw (no fixed 500px/48px desktop lock)
+    expect(sidebarClosed.width).toMatch(/^clamp\(.*vw.*\)$/);
+    expect(sidebarClosed.headerHeight).toMatch(/^clamp\(.*vw.*\)$/);
+    expect(sidebarOpen.width).toBe(sidebarClosed.width);
+    expect(sidebarOpen.headerHeight).toBe(sidebarClosed.headerHeight);
+    expect(sidebarClosed.headerCss).toContain(`width: ${sidebarClosed.width};`);
+    expect(sidebarClosed.bodyCss).toContain(`width: ${sidebarClosed.width};`);
+    expect(sidebarClosed.headerCss).toContain(`height: ${sidebarClosed.headerHeight};`);
+    expect(sidebarClosed.bodyCss).toContain(`top: ${sidebarClosed.headerHeight};`);
+    expect(sidebarClosed.headerCss).toContain('font-size: clamp(');
+    expect(sidebarClosed.bodyCss).toContain('font-size: clamp(');
 
-    // Minimap reserve is wider than without minimap and never hard-floors at 440px
-    expect(withMinimap.left).not.toContain('max(440px');
-    expect(withMinimap.left).not.toBe(withoutMinimap.left);
-    expect(withMinimap.left).toContain(withMinimap.width);
-    expect(withoutMinimap.left).toContain(withoutMinimap.width);
+    // Sidebar closed hugs right beside minimap; sidebar open shifts left by sidebar reserve
+    expect(sidebarClosed.left).not.toContain('max(440px');
+    expect(sidebarClosed.left).not.toContain('clamp(300px, 18vw, 380px)');
+    expect(sidebarOpen.left).toContain('clamp(300px, 18vw, 380px)');
+    expect(sidebarClosed.left).not.toBe(withoutMinimap.left);
+    expect(sidebarClosed.left).toContain(sidebarClosed.width);
+    expect(sidebarOpen.left).toContain(sidebarOpen.width);
+    expect(splitView.left).toContain('/ 2');
   });
 });

@@ -282,8 +282,17 @@ export class HelixUI implements vscode.Disposable {
       editor.setDecorations(this.diagDecorations[sev], buckets[sev]);
     }
 
-    // Status bar summary for the active cursor line (click to trigger Quick Fix)
-    if (cursorLineDiags && cursorLineDiags.length > 0) {
+    // Hide the bottom-right status bar diagnostic whenever the error is already
+    // rendered inline on screen right next to the code (avoid redundant clutter).
+    const cursorLineVisible =
+      displayMode === 'top-right' ||
+      editor.visibleRanges.some((r) => cursorLine >= r.start.line && cursorLine <= r.end.line);
+    const renderedInlineOnScreen =
+      Boolean(cursorLineDiags && cursorLineDiags.length > 0) &&
+      cursorLine < editor.document.lineCount &&
+      cursorLineVisible;
+
+    if (cursorLineDiags && cursorLineDiags.length > 0 && !renderedInlineOnScreen) {
       const top = cursorLineDiags[0];
       const icon =
         top.severity === vscode.DiagnosticSeverity.Error
@@ -294,12 +303,7 @@ export class HelixUI implements vscode.Disposable {
       const summary = formatMsg(cursorLineDiags);
       this.diagBar.text = `${icon} ${summary.length > 80 ? summary.slice(0, 79) + '…' : summary}`;
       this.diagBar.tooltip = cursorLineDiags.map((d) => `${d.source ? `[${d.source}] ` : ''}${d.message}`).join('\n\n');
-      this.diagBar.color =
-        top.severity === vscode.DiagnosticSeverity.Error
-          ? new vscode.ThemeColor('editorError.foreground')
-          : top.severity === vscode.DiagnosticSeverity.Warning
-            ? new vscode.ThemeColor('editorWarning.foreground')
-            : new vscode.ThemeColor('editorInfo.foreground');
+      this.diagBar.color = undefined;
       this.diagBar.show();
     } else {
       this.diagBar.hide();

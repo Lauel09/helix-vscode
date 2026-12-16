@@ -25,6 +25,7 @@ export class HelixTipsController implements vscode.Disposable {
   private renderedEditor: vscode.TextEditor | undefined;
   private hideTimer: NodeJS.Timeout | undefined;
   private nextTimer: NodeJS.Timeout | undefined;
+  private sidebarOpen = true;
   private disposed = false;
 
   constructor(
@@ -61,6 +62,22 @@ export class HelixTipsController implements vscode.Disposable {
       return;
     }
     this.scheduleNext(isInitial ? Math.min(INITIAL_DELAY_MS, intervalMs) : intervalMs);
+  }
+
+  /**
+   * Sync whether the primary VS Code sidebar (Explorer/Search/etc.) is open,
+   * immediately repositioning any visible tip card to maintain a constant gap
+   * beside the minimap.
+   */
+  setSidebarOpen(open: boolean): void {
+    if (this.sidebarOpen === open) return;
+    this.sidebarOpen = open;
+    this.rerender();
+  }
+
+  toggleSidebarOpen(): void {
+    this.sidebarOpen = !this.sidebarOpen;
+    this.rerender();
   }
 
   /**
@@ -156,8 +173,9 @@ export class HelixTipsController implements vscode.Disposable {
     const minimapEnabled = vscode.workspace
       .getConfiguration('editor')
       .get<boolean>('minimap.enabled', true);
+    const editorColumns = Math.max(1, vscode.window.tabGroups.all.length);
 
-    const layout = buildTipCardLayout(minimapEnabled);
+    const layout = buildTipCardLayout(minimapEnabled, editorColumns, this.sidebarOpen);
 
     const headerText = `✦  ${tip.keys}   ·   ${tip.category}`;
     const bodyText = tip.text.replace(/\r?\n/g, ' ');

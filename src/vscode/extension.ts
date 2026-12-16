@@ -92,6 +92,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       ui?.refreshDecorationsFromSettings();
     },
     () => !extensionEnabled,
+    (state) => {
+      if (state === 'toggle') {
+        tipsController?.toggleSidebarOpen();
+      } else {
+        tipsController?.setSidebarOpen(state);
+      }
+    },
   );
   if (cfg.get<boolean>('treeSitter.enabled', true)) {
     host.treeSitter = treeSitter;
@@ -296,13 +303,30 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ui,
     menuController,
     tipsController,
-    vscode.commands.registerCommand('helix.key', (args?: { key?: string }) => {
+    vscode.commands.registerCommand('helix.key', (args?: { key?: string; sidebarOpen?: boolean }) => {
       return enqueueKeyWork(async () => {
+        if (typeof args?.sidebarOpen === 'boolean') {
+          tipsController?.setSidebarOpen(args.sidebarOpen);
+        }
         if (!engine || !extensionEnabled || !args?.key) return;
         ensureEditorSynced(vscode.window.activeTextEditor);
         await engine.handleKey(args.key);
         syncContextAndTypeSub();
       });
+    }),
+
+    vscode.commands.registerCommand('helix.toggleSidebar', async (args?: { wasOpen?: boolean }) => {
+      await vscode.commands.executeCommand('workbench.action.toggleSidebarVisibility');
+      if (typeof args?.wasOpen === 'boolean') {
+        tipsController?.setSidebarOpen(!args.wasOpen);
+      } else {
+        tipsController?.toggleSidebarOpen();
+      }
+    }),
+
+    vscode.commands.registerCommand('helix.openExplorer', async () => {
+      await vscode.commands.executeCommand('workbench.view.explorer');
+      tipsController?.setSidebarOpen(true);
     }),
 
     vscode.commands.registerCommand('helix.enable', () => {
@@ -452,6 +476,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ui?.updateDiagnostics(e.textEditor, !extensionEnabled);
         tipsController?.rerender();
       }
+    }),
+
+    vscode.window.tabGroups.onDidChangeTabGroups(() => {
+      tipsController?.rerender();
     }),
 
     vscode.workspace.onDidChangeTextDocument((e) => {

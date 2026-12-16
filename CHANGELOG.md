@@ -2,6 +2,16 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.0.7] - 2026-12-16
+
+### Changed
+- **Sidebar- & split-aware learning-hint positioning:** Tracks VS Code's live `sideBarVisible` state (`Cmd+B`, `Cmd+Shift+E`, `Ctrl-w b`, `Space e`/`E`/`/`/`G`, `Escape`, `Ctrl-w`) and active split editor columns so the floating tip card maintains a constant gap beside the minimap whether the Explorer sidebar is open or closed.
+- **Improved learning-hint sizing & typography:** Switched to smooth viewport-width (`vw`) `clamp()` scaling (`280–480px` width, `14–18px` header, `13.5–17px` body) for crisp readability across both 13" laptops and desktop displays.
+- **Cleaner status bar diagnostics:** Hid the redundant bottom-right status bar diagnostic item whenever the cursor line's diagnostic is already displayed inline next to the code.
+
+### Added
+- **Project roadmap (`TODO.md`):** Documented upcoming Helix parity, Tree-sitter, VS Code UI, and tooling milestones.
+
 ## [1.0.6] - 2026-12-16
 
 ### Added

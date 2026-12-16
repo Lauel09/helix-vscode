@@ -322,25 +322,41 @@ export interface TipCardLayout {
   bodyCss: string;
 }
 
-const CARD_WIDTH_CSS = 'clamp(260px, min(21vw, 35vh), 500px)';
-const HEADER_HEIGHT_CSS = 'clamp(32px, min(2.05vw, 3.4vh), 48px)';
-const HEADER_FONT_CSS = 'clamp(12.5px, min(0.78vw, 1.3vh), 18px)';
-const BODY_FONT_CSS = 'clamp(12px, min(0.74vw, 1.25vh), 17px)';
-const PADDING_X_CSS = 'clamp(12px, min(0.92vw, 1.55vh), 22px)';
-const BODY_PAD_TOP_CSS = 'clamp(9px, min(0.6vw, 1.0vh), 14px)';
-const BODY_PAD_BOTTOM_CSS = 'clamp(11px, min(0.76vw, 1.25vh), 18px)';
-const RADIUS_CSS = 'clamp(8px, min(0.5vw, 0.85vh), 12px)';
+const CARD_WIDTH_CSS = 'clamp(280px, 24vw, 480px)';
+const HEADER_HEIGHT_CSS = 'clamp(36px, 2.4vw, 48px)';
+const HEADER_FONT_CSS = 'clamp(14px, 0.95vw, 18px)';
+const BODY_FONT_CSS = 'clamp(13.5px, 0.9vw, 17px)';
+const PADDING_X_CSS = 'clamp(14px, 1.1vw, 22px)';
+const BODY_PAD_TOP_CSS = 'clamp(10px, 0.75vw, 14px)';
+const BODY_PAD_BOTTOM_CSS = 'clamp(12px, 0.95vw, 18px)';
+const RADIUS_CSS = 'clamp(8px, 0.6vw, 12px)';
+const SIDEBAR_RESERVE_CSS = 'clamp(300px, 18vw, 380px)';
 
 /**
  * Build viewport-proportional CSS for the floating top-right Helix learning card
  * so its size, typography, spacing, and placement scale smoothly from 13" laptops
- * up to large desktop displays.
+ * up to large desktop displays, maintaining a constant gap beside the minimap
+ * whether the Explorer sidebar is open or closed.
  */
-export function buildTipCardLayout(minimapEnabled: boolean): TipCardLayout {
-  const rightOffsetCss = minimapEnabled
-    ? 'clamp(220px, 14vw, 310px)'
-    : 'clamp(110px, 7.5vw, 160px)';
-  const left = `max(24px, calc(100vw - ${CARD_WIDTH_CSS} - ${rightOffsetCss}))`;
+export function buildTipCardLayout(
+  minimapEnabled: boolean,
+  editorColumns = 1,
+  sidebarOpen = false,
+): TipCardLayout {
+  const cols = Math.max(1, Math.floor(editorColumns));
+  const singleChromePx = minimapEnabled ? 270 : 140;
+  const splitChromePx = minimapEnabled ? 220 : 100;
+
+  let left: string;
+  if (cols === 1) {
+    left = sidebarOpen
+      ? `max(24px, calc(100vw - ${SIDEBAR_RESERVE_CSS} - ${singleChromePx}px - ${CARD_WIDTH_CSS}))`
+      : `max(24px, calc(100vw - ${singleChromePx}px - ${CARD_WIDTH_CSS}))`;
+  } else {
+    left = sidebarOpen
+      ? `max(24px, calc((100vw - ${SIDEBAR_RESERVE_CSS} - 48px) / ${cols} - ${splitChromePx}px - ${CARD_WIDTH_CSS}))`
+      : `max(24px, calc((100vw - 48px) / ${cols} - ${splitChromePx}px - ${CARD_WIDTH_CSS}))`;
+  }
 
   const headerCss =
     `none; position: absolute; left: ${left}; top: 0px; ` +

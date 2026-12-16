@@ -7,3 +7,5 @@ vitest.config.ts
 build.mjs
 .gitignore
 *.vsix
+TODO.md
+Screenshot*

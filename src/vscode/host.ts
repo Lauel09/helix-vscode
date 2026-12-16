@@ -40,6 +40,7 @@ export class VSCodeHost implements HostBridge {
     private readonly ui: HelixUI,
     private readonly reloadConfigCallback: () => Promise<void>,
     private readonly isDisabledCallback: () => boolean,
+    private readonly onSidebarStateChange?: (open: boolean | 'toggle') => void,
   ) {}
 
   trackActiveEditorChange(editor: vscode.TextEditor | undefined): void {
@@ -392,9 +393,11 @@ export class VSCodeHost implements HostBridge {
         return;
       case 'file_explorer':
         await vscode.commands.executeCommand('workbench.view.explorer');
+        this.onSidebarStateChange?.(true);
         return;
       case 'file_explorer_in_current_buffer_directory':
         await vscode.commands.executeCommand('workbench.files.action.showActiveFileInExplorer');
+        this.onSidebarStateChange?.(true);
         return;
       case 'buffer_picker':
         await vscode.commands.executeCommand('workbench.action.showAllEditors');
@@ -429,9 +432,11 @@ export class VSCodeHost implements HostBridge {
         return;
       case 'global_search':
         await vscode.commands.executeCommand('workbench.action.findInFiles');
+        this.onSidebarStateChange?.(true);
         return;
       case 'debug_view':
         await vscode.commands.executeCommand('workbench.view.debug');
+        this.onSidebarStateChange?.(true);
         return;
       case 'last_picker':
         await vscode.commands.executeCommand('workbench.action.quickOpen');
@@ -492,6 +497,7 @@ export class VSCodeHost implements HostBridge {
         return;
       case 'toggle_sidebar':
         await vscode.commands.executeCommand('workbench.action.toggleSidebarVisibility');
+        this.onSidebarStateChange?.('toggle');
         return;
       case 'move_editor_next_group':
         await vscode.commands.executeCommand('workbench.action.moveEditorToNextGroup');
