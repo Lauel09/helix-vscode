@@ -2,6 +2,13 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.0.9] - 2026-12-16
+
+### Fixed
+- **Critical `NativeEditContext` text-corruption fix (`w`/`b`/`e` typing `ww` over selected words):**
+  - Intercepted `replacePreviousChar`, `compositionType`, `compositionStart`, and `compositionEnd` alongside `type` in Normal/Select mode so VS Code's `NativeEditContext` (VS Code 1.97+ / VSCodium 1.143) can **never** bypass modal key interception and overwrite selected text with repeated keys like `ww`.
+  - Added `helix.disableEditContext` (default `true`, cleanly reversible) to guard against Chromium `NativeEditContext` buffer desynchronization across Normal → Insert transitions.
+
 ## [1.0.8] - 2026-12-16
 
 ### Added

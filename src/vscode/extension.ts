@@ -11,7 +11,7 @@ import { HelixTipsController } from './tips';
 import { HelixUI } from './ui';
 
 let extensionEnabled = true;
-let typeSub: vscode.Disposable | undefined;
+let inputSubs: vscode.Disposable | undefined;
 let ui: HelixUI | undefined;
 let menuController: HelixMenuController | undefined;
 let tipsController: HelixTipsController | undefined;
@@ -234,35 +234,103 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     setContextIfChanged('helix.markdownPreview', markdownPreview);
 
     // Zero-latency Insert mode & zero overhead outside standard TextEditors:
-    // detach `type` interception whenever no TextEditor is active (including `vscode.markdown.editor`).
+    // detach all text-input interception whenever no TextEditor is active (including `vscode.markdown.editor`).
+    // In Normal/Select mode we MUST intercept `type`, `replacePreviousChar`, `compositionType`,
+    // `compositionStart`, and `compositionEnd` — otherwise VS Code's NativeEditContext (VS Code 1.97+ /
+    // VSCodium 1.143) desynchronizes on non-empty word selections (`w`/`b`/`e`) and fires
+    // `replacePreviousChar({ text: "ww", replaceCharCnt: 1 })`, overwriting the selected word!
     const hasInsertBindings = Object.keys(engine.config.keys.insert).length > 0;
     const hasActiveTextEditor = Boolean(vscode.window.activeTextEditor);
-    const needTypeSub =
+    const needInputSubs =
       hasActiveTextEditor && (activeModal || (extensionEnabled && isInsert && hasInsertBindings));
 
-    if (needTypeSub && !typeSub) {
-      typeSub = vscode.commands.registerCommand('type', (args: { text: string }) => {
+    const dispatchModalText = async (text: string): Promise<void> => {
+      if (!engine || !text) return;
+      ensureEditorSynced(vscode.window.activeTextEditor);
+      for (const ch of text) {
+        if (!engine || !extensionEnabled || engine.mode === 'insert') break;
+        await engine.handleKey(ch);
+      }
+      syncContextAndTypeSub();
+    };
+
+    if (needInputSubs && !inputSubs) {
+      const typeReg = vscode.commands.registerCommand('type', (args?: { text?: string }) => {
         return enqueueKeyWork(async () => {
+          const text = args?.text ?? '';
           if (!engine || !extensionEnabled) {
             await vscode.commands.executeCommand('default:type', args);
             return;
           }
           if (engine.mode === 'insert') {
-            const consumed = await engine.handleKey(args.text);
+            const consumed = await engine.handleKey(text);
             if (!consumed) {
               await vscode.commands.executeCommand('default:type', args);
             }
             syncContextAndTypeSub();
             return;
           }
-          ensureEditorSynced(vscode.window.activeTextEditor);
-          await engine.handleKey(args.text);
-          syncContextAndTypeSub();
+          await dispatchModalText(text);
         });
       });
-    } else if (!needTypeSub && typeSub) {
-      typeSub.dispose();
-      typeSub = undefined;
+
+      const replacePrevReg = vscode.commands.registerCommand(
+        'replacePreviousChar',
+        (args?: { text?: string; replaceCharCnt?: number }) => {
+          return enqueueKeyWork(async () => {
+            if (!engine || !extensionEnabled || engine.mode === 'insert') {
+              await vscode.commands.executeCommand('default:replacePreviousChar', args);
+              return;
+            }
+            const raw = args?.text ?? '';
+            const replaced = Math.max(0, args?.replaceCharCnt ?? 0);
+            const delta = replaced > 0 && raw.length > replaced ? raw.slice(replaced) : raw;
+            await dispatchModalText(delta);
+          });
+        },
+      );
+
+      const compTypeReg = vscode.commands.registerCommand(
+        'compositionType',
+        (args?: {
+          text?: string;
+          replacePrevCharCnt?: number;
+          replaceNextCharCnt?: number;
+          positionDelta?: number;
+        }) => {
+          return enqueueKeyWork(async () => {
+            if (!engine || !extensionEnabled || engine.mode === 'insert') {
+              await vscode.commands.executeCommand('default:compositionType', args);
+              return;
+            }
+            const raw = args?.text ?? '';
+            const replaced = Math.max(0, args?.replacePrevCharCnt ?? 0);
+            const delta = replaced > 0 && raw.length > replaced ? raw.slice(replaced) : raw;
+            await dispatchModalText(delta);
+          });
+        },
+      );
+
+      const compStartReg = vscode.commands.registerCommand('compositionStart', () => {
+        return enqueueKeyWork(async () => {
+          if (!engine || !extensionEnabled || engine.mode === 'insert') {
+            await vscode.commands.executeCommand('default:compositionStart');
+          }
+        });
+      });
+
+      const compEndReg = vscode.commands.registerCommand('compositionEnd', () => {
+        return enqueueKeyWork(async () => {
+          if (!engine || !extensionEnabled || engine.mode === 'insert') {
+            await vscode.commands.executeCommand('default:compositionEnd');
+          }
+        });
+      });
+
+      inputSubs = vscode.Disposable.from(typeReg, replacePrevReg, compTypeReg, compStartReg, compEndReg);
+    } else if (!needInputSubs && inputSubs) {
+      inputSubs.dispose();
+      inputSubs = undefined;
     }
 
     if (markdownPreview) {
@@ -361,6 +429,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(false);
       void ui?.applySmoothCursor(false, context.globalState);
+      void ui?.applyEditContextGuard(false, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -369,6 +438,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(true);
       void ui?.applySmoothCursor(true, context.globalState);
+      void ui?.applyEditContextGuard(true, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -378,6 +448,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
       void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
+      void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -388,6 +459,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
       void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
+      void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
       vscode.window.showInformationMessage('Helix: Configuration reloaded');
     }),
 
@@ -599,6 +671,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         syncContextAndTypeSub();
         void ui?.applyActiveLineNumberColor(!extensionEnabled);
         void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
+        void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
         tipsController?.refreshFromConfig();
       }
     }),
@@ -617,11 +690,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   syncContextAndTypeSub();
   void ui?.applyActiveLineNumberColor(!extensionEnabled);
   void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
+  void ui?.applyEditContextGuard(!extensionEnabled, context.globalState);
 }
 
 export function deactivate(): void {
-  typeSub?.dispose();
-  typeSub = undefined;
+  inputSubs?.dispose();
+  inputSubs = undefined;
   menuController?.dispose();
   menuController = undefined;
   tipsController?.dispose();

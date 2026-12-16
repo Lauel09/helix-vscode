@@ -58,12 +58,14 @@ const THEME_COLORS = {
 };
 
 const SAVED_SMOOTH_CARET_KEY = 'helix.savedSmoothCaretAnimation';
+const SAVED_EDIT_CONTEXT_KEY = 'helix.savedEditContext';
 
 type DiagDisplayMode = 'cursor-line' | 'all-lines' | 'top-right' | 'off';
 
 interface CachedUISettings {
   highlightCursorLine: boolean;
   smoothCursor: boolean;
+  disableEditContext: boolean;
   inlineDiagnostics: DiagDisplayMode;
   inlineDiagnosticsMaxSev: number;
   showWhichKey: boolean;
@@ -253,6 +255,7 @@ export class HelixUI implements vscode.Disposable {
     this.settings = {
       highlightCursorLine: cfg.get<boolean>('highlightCursorLine', true),
       smoothCursor: cfg.get<boolean>('smoothCursor', true),
+      disableEditContext: cfg.get<boolean>('disableEditContext', true),
       inlineDiagnostics: cfg.get<DiagDisplayMode>('inlineDiagnostics', 'cursor-line'),
       inlineDiagnosticsMaxSev: maxSevNum,
       showWhichKey: cfg.get<boolean>('showWhichKey', true),
@@ -542,6 +545,38 @@ export class HelixUI implements vscode.Disposable {
         const restoreVal = saved === null ? undefined : saved;
         if (currentGlobal !== restoreVal) {
           await edCfg.update('cursorSmoothCaretAnimation', restoreVal, vscode.ConfigurationTarget.Global);
+        }
+      }
+    }
+  }
+
+  /**
+   * Guard against VS Code 1.97+ / Chromium `NativeEditContext` desynchronization bugs
+   * where intercepting `type` on non-empty selections (`w`/`b`/`e`) causes EditContext to
+   * emit `replacePreviousChar` / duplicate keys into the buffer. Cleanly saves and restores
+   * the user's original `editor.editContext` setting when disabled.
+   */
+  async applyEditContextGuard(disabled: boolean, globalState: vscode.Memento): Promise<void> {
+    const wantDisable = !disabled && this.settings.disableEditContext;
+    const edCfg = vscode.workspace.getConfiguration('editor');
+    const inspected = edCfg.inspect<boolean>('editContext');
+    const currentGlobal = inspected?.globalValue;
+
+    if (wantDisable) {
+      if (currentGlobal !== false) {
+        const alreadySaved = globalState.get<boolean | null | undefined>(SAVED_EDIT_CONTEXT_KEY);
+        if (alreadySaved === undefined) {
+          await globalState.update(SAVED_EDIT_CONTEXT_KEY, currentGlobal ?? null);
+        }
+        await edCfg.update('editContext', false, vscode.ConfigurationTarget.Global);
+      }
+    } else {
+      const saved = globalState.get<boolean | null | undefined>(SAVED_EDIT_CONTEXT_KEY);
+      if (saved !== undefined) {
+        await globalState.update(SAVED_EDIT_CONTEXT_KEY, undefined);
+        const restoreVal = saved === null ? undefined : saved;
+        if (currentGlobal !== restoreVal) {
+          await edCfg.update('editContext', restoreVal, vscode.ConfigurationTarget.Global);
         }
       }
     }
