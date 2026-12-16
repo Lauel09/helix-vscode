@@ -127,6 +127,8 @@ export class HelixEngine {
   private messageSeverity: 'info' | 'warning' | 'error' = 'info';
 
   private docCache = new TextDocumentModel('');
+  private docCacheUri = '';
+  private docCacheVersion = Number.NaN;
 
   constructor(
     private readonly host: HostBridge,
@@ -182,6 +184,15 @@ export class HelixEngine {
   }
 
   private syncDocument(): TextDocumentModel {
+    const version = this.host.getVersion?.();
+    if (version !== undefined) {
+      const uri = this.host.getUri();
+      if (uri === this.docCacheUri && version === this.docCacheVersion) {
+        return this.docCache;
+      }
+      this.docCacheUri = uri;
+      this.docCacheVersion = version;
+    }
     this.docCache.setText(this.host.getText());
     return this.docCache;
   }

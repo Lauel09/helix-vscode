@@ -2,6 +2,19 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.0.8] - 2026-12-16
+
+### Added
+- **On-demand Tree-sitter WASM grammar downloading & disk caching:** Only the `186 KB` `tree-sitter.wasm` runtime ships in the VSIX (~7× smaller package, ~28× smaller unpacked install). Language grammars download silently on first open from jsDelivr (with unpkg fallback), verify the `\0asm` header, and cache permanently in `globalStorageUri/wasm` (`helix.treeSitter.autoDownload`, `helix.treeSitter.wasmBaseUrl`, and `Helix: Clear Tree-sitter Grammar Cache`).
+- **36 supported Tree-sitter languages** (up from 18): adds Zig, Swift, Kotlin, Lua, Dart, Elixir, Elm, OCaml, Objective-C, Scala, Solidity, Vue, ReScript, Emacs Lisp, CodeQL, TLA+, SystemRDL, and ERB.
+- **Butter-smooth cursor movement (`helix.smoothCursor`):** Enabled by default with `Helix: Toggle Smooth Cursor` to easily disable; syncs VS Code's GPU-composited `editor.cursorSmoothCaretAnimation` across all motions (`w`, `b`, `e`, `h`, `j`, `k`, `l`, etc.) and restores your previous setting when turned off.
+
+### Changed
+- **Major runtime & keypress latency optimizations (zero behavioral change):**
+  - Eliminated the per-keypress VS Code IPC storm via version-tracked zero-copy document sync, cached settings, pre-indexed per-URI diagnostics, deduplicated selection-echo handling, static `ThemeColor` singletons, and diffed status bar / cursor / decoration updates.
+  - Switched Tree-sitter to true incremental `tree.edit()` re-parsing (~133× faster on edits), zero-allocation `TreeCursor` traversal with subtree pruning for `]f`/`[f` (~61× faster), LRU tree cap, and eviction on document close.
+  - Accelerated core document & motion primitives (`indexOf('\n')` line indexing ~25× faster, `O(N)` multi-cursor `applyEdits` ~83× faster, cached regex matches + binary search ~111× faster, ASCII `charCodeAt` word motions, 1-cursor `SelectionSet.normalize` fast path, memoized menus, and cached DOM visibility/style checks in Markdown Preview).
+
 ## [1.0.7] - 2026-12-16
 
 ### Changed

@@ -143,12 +143,28 @@ function openLiveSearchPrompt(
       ui.setSearchPreview(editor, matches);
       if (matches.length > 0) {
         box.validationMessage = undefined;
-        // Peek first match after (or before) cursor
+        // Peek first match after (or before) cursor using O(log M) binary search
         const cursorOffset = editor.document.offsetAt(editor.selection.active);
-        const peek =
-          request.kind === 'search_forward'
-            ? matches.find((m) => m.start >= cursorOffset) ?? matches[0]
-            : [...matches].reverse().find((m) => m.start <= cursorOffset) ?? matches[matches.length - 1];
+        let peek = matches[0];
+        if (request.kind === 'search_forward') {
+          let lo = 0;
+          let hi = matches.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (matches[mid].start < cursorOffset) lo = mid + 1;
+            else hi = mid;
+          }
+          peek = lo < matches.length ? matches[lo] : matches[0];
+        } else {
+          let lo = 0;
+          let hi = matches.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (matches[mid].start <= cursorOffset) lo = mid + 1;
+            else hi = mid;
+          }
+          peek = lo > 0 ? matches[lo - 1] : matches[matches.length - 1];
+        }
         const pos = editor.document.positionAt(peek.start);
         editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
       } else {

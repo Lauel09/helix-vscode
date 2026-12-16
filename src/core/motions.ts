@@ -12,11 +12,29 @@ import { HelixRange, ViewportInfo } from './types';
 
 export type CharCategory = 'newline' | 'whitespace' | 'word' | 'punctuation';
 
+const UNICODE_WORD_RE = /[\p{L}\p{N}_]/u;
+const UNICODE_SPACE_RE = /\s/;
+
 export function categorizeChar(ch: string, longWord = false): CharCategory {
-  if (ch === '\n' || ch === '\r') return 'newline';
-  if (ch === ' ' || ch === '\t' || /\s/.test(ch)) return 'whitespace';
+  if (ch.length === 0) return 'punctuation';
+  const code = ch.charCodeAt(0);
+  if (code < 128) {
+    if (code === 10 || code === 13) return 'newline';
+    if (code === 32 || code === 9 || code === 11 || code === 12) return 'whitespace';
+    if (longWord) return 'word';
+    if (
+      (code >= 97 && code <= 122) || // a-z
+      (code >= 65 && code <= 90) ||  // A-Z
+      (code >= 48 && code <= 57) ||  // 0-9
+      code === 95                    // _
+    ) {
+      return 'word';
+    }
+    return 'punctuation';
+  }
+  if (UNICODE_SPACE_RE.test(ch)) return 'whitespace';
   if (longWord) return 'word';
-  if (/[\p{L}\p{N}_]/u.test(ch)) return 'word';
+  if (UNICODE_WORD_RE.test(ch)) return 'word';
   return 'punctuation';
 }
 
@@ -89,7 +107,12 @@ function isLineEnding(ch: string): boolean {
 }
 
 function isWhitespace(ch: string): boolean {
-  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || /\s/.test(ch);
+  if (ch.length === 0) return false;
+  const code = ch.charCodeAt(0);
+  if (code < 128) {
+    return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
+  }
+  return UNICODE_SPACE_RE.test(ch);
 }
 
 function isWordBoundary(a: string, b: string): boolean {

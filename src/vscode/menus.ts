@@ -36,7 +36,12 @@ const MENU_TITLES: Partial<Record<Exclude<MinorMode, null>, string>> = {
   register: 'Select Register (")',
 };
 
+const MINOR_MENU_ITEMS_CACHE = new Map<MinorMode, MinorMenuItem[]>();
+
 function buildItemsForMinorMode(minor: MinorMode): MinorMenuItem[] {
+  const cached = MINOR_MENU_ITEMS_CACHE.get(minor);
+  if (cached) return cached;
+
   const fromMap = (map: Record<string, { command: string; label: string }>): MinorMenuItem[] =>
     Object.entries(map)
       .filter(([k]) => !k.startsWith('C-') && k !== 'Left' && k !== 'Right' && k !== 'Up' && k !== 'Down' && k !== 'PageUp' && k !== 'PageDown')
@@ -49,27 +54,36 @@ function buildItemsForMinorMode(minor: MinorMode): MinorMenuItem[] {
         };
       });
 
+  let items: MinorMenuItem[];
   switch (minor) {
     case 'space':
-      return fromMap(SPACE_MAP);
+      items = fromMap(SPACE_MAP);
+      break;
     case 'goto':
-      return fromMap(GOTO_MAP);
+      items = fromMap(GOTO_MAP);
+      break;
     case 'match':
-      return fromMap(MATCH_MAP);
+      items = fromMap(MATCH_MAP);
+      break;
     case 'view':
     case 'view_sticky':
-      return fromMap(VIEW_MAP);
+      items = fromMap(VIEW_MAP);
+      break;
     case 'window':
-      return fromMap(WINDOW_MAP);
+      items = fromMap(WINDOW_MAP);
+      break;
     case 'window_move':
-      return fromMap(WINDOW_MOVE_MAP);
+      items = fromMap(WINDOW_MOVE_MAP);
+      break;
     case 'unimpaired_next':
-      return fromMap(UNIMPAIRED_NEXT_MAP);
+      items = fromMap(UNIMPAIRED_NEXT_MAP);
+      break;
     case 'unimpaired_prev':
-      return fromMap(UNIMPAIRED_PREV_MAP);
+      items = fromMap(UNIMPAIRED_PREV_MAP);
+      break;
     case 'textobject_inner':
     case 'textobject_around':
-      return [
+      items = [
         { label: 'w   ', description: 'Word', rawKey: 'w' },
         { label: 'W   ', description: 'WORD (whitespace-delimited)', rawKey: 'W' },
         { label: 'p   ', description: 'Paragraph', rawKey: 'p' },
@@ -88,8 +102,9 @@ function buildItemsForMinorMode(minor: MinorMode): MinorMenuItem[] {
         { label: "'   ", description: "Single quotes ' '", rawKey: "'" },
         { label: '`   ', description: 'Backticks ` `', rawKey: '`' },
       ];
+      break;
     case 'register':
-      return [
+      items = [
         { label: '"   ', description: 'Default yank/delete register', rawKey: '"' },
         { label: '+   ', description: 'System clipboard', rawKey: '+' },
         { label: '*   ', description: 'Primary clipboard', rawKey: '*' },
@@ -100,9 +115,12 @@ function buildItemsForMinorMode(minor: MinorMode): MinorMenuItem[] {
         { label: '.   ', description: 'Current selection contents (read-only)', rawKey: '.' },
         { label: '@   ', description: 'Default macro register', rawKey: '@' },
       ];
+      break;
     default:
-      return [];
+      items = [];
   }
+  MINOR_MENU_ITEMS_CACHE.set(minor, items);
+  return items;
 }
 
 /**
@@ -226,23 +244,31 @@ export class HelixMenuController implements vscode.Disposable {
   }
 }
 
-/**
- * Helix Command Palette (`Space ?`), mimicking native Helix's `name | bindings | doc` palette!
- * Shows total & filtered count, allows fuzzy search across name/bindings/doc, and executes the chosen command.
- */
-export async function openHelixCommandPalette(engine: HelixEngine): Promise<void> {
-  const catalog = buildHelixCommandCatalog();
-  const total = catalog.length;
+let cachedPaletteItems: (PaletteItem & { searchLower: string })[] | null = null;
 
-  const allItems: PaletteItem[] = catalog.map((entry) => {
+function getPaletteItems(): (PaletteItem & { searchLower: string })[] {
+  if (cachedPaletteItems) return cachedPaletteItems;
+  const catalog = buildHelixCommandCatalog();
+  cachedPaletteItems = catalog.map((entry) => {
     const bindingStr = entry.bindings.length > 0 ? entry.bindings.join(' ') : '';
     const desc = bindingStr ? `${bindingStr.padEnd(14, ' ')}  ${entry.doc}` : entry.doc;
     return {
       label: entry.name,
       description: desc,
       entry,
+      searchLower: `${entry.name}\n${desc}`.toLowerCase(),
     };
   });
+  return cachedPaletteItems;
+}
+
+/**
+ * Helix Command Palette (`Space ?`), mimicking native Helix's `name | bindings | doc` palette!
+ * Shows total & filtered count, allows fuzzy search across name/bindings/doc, and executes the chosen command.
+ */
+export async function openHelixCommandPalette(engine: HelixEngine): Promise<void> {
+  const allItems = getPaletteItems();
+  const total = allItems.length;
 
   const picked = await new Promise<HelixCommandCatalogEntry | undefined>((resolve) => {
     const qp = vscode.window.createQuickPick<PaletteItem>();
@@ -257,11 +283,10 @@ export async function openHelixCommandPalette(engine: HelixEngine): Promise<void
         qp.title = `Helix Command Palette (${total}/${total})`;
         return;
       }
-      const matched = allItems.filter(
-        (it) =>
-          it.label.toLowerCase().includes(q) ||
-          (it.description ?? '').toLowerCase().includes(q),
-      ).length;
+      let matched = 0;
+      for (let i = 0; i < allItems.length; i++) {
+        if (allItems[i].searchLower.includes(q)) matched++;
+      }
       qp.title = `Helix Command Palette (${matched}/${total})`;
     });
 

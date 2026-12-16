@@ -107,26 +107,47 @@ function initHelixMarkdownPreview(): void {
     let offset = 0;
 
     if (document.body) {
+      // Cache per-parent visibility / UI / whiteSpace checks to avoid redundant layout & style queries
+      const parentVisibleCache = new Map<Element, boolean>();
+      const parentPreCache = new Map<Element, boolean>();
+      const isParentEligible = (parent: Element): boolean => {
+        const cached = parentVisibleCache.get(parent);
+        if (cached !== undefined) return cached;
+        const tag = parent.tagName;
+        if (
+          tag === 'SCRIPT' ||
+          tag === 'STYLE' ||
+          tag === 'NOSCRIPT' ||
+          tag === 'TEMPLATE' ||
+          parent.closest('[data-helix-ui="true"]')
+        ) {
+          parentVisibleCache.set(parent, false);
+          return false;
+        }
+        const rect = parent.getBoundingClientRect();
+        const visible = !(rect.width === 0 && rect.height === 0);
+        parentVisibleCache.set(parent, visible);
+        return visible;
+      };
+      const isParentPre = (parent: Element): boolean => {
+        const cached = parentPreCache.get(parent);
+        if (cached !== undefined) return cached;
+        const isPre = window.getComputedStyle(parent).whiteSpace.startsWith('pre');
+        parentPreCache.set(parent, isPre);
+        return isPre;
+      };
+
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
         acceptNode(node) {
           const parent = node.parentElement;
           if (!parent) return NodeFilter.FILTER_REJECT;
-          if (parent.closest('[data-helix-ui="true"]')) return NodeFilter.FILTER_REJECT;
-          const tag = parent.tagName;
-          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
-            return NodeFilter.FILTER_REJECT;
-          }
           const val = node.nodeValue;
           if (!val || val.length === 0) return NodeFilter.FILTER_REJECT;
+          if (!isParentEligible(parent)) return NodeFilter.FILTER_REJECT;
           // Ignore pure formatting indentation text nodes between block elements
-          if (/^\s+$/.test(val)) {
-            const style = window.getComputedStyle(parent);
-            if (!style.whiteSpace.startsWith('pre')) {
-              return NodeFilter.FILTER_REJECT;
-            }
+          if (/^\s+$/.test(val) && !isParentPre(parent)) {
+            return NodeFilter.FILTER_REJECT;
           }
-          const rect = parent.getBoundingClientRect();
-          if (rect.width === 0 && rect.height === 0) return NodeFilter.FILTER_REJECT;
           return NodeFilter.FILTER_ACCEPT;
         },
       });

@@ -118,4 +118,93 @@ describe('Tree-sitter WASM AST Motions & Textobjects', () => {
     await keys('A-i');
     expect(host.getPrimarySelectedText()).toBe('x');
   });
+
+  it('supports Zig functions, structs, tests, and incremental AST edits', async () => {
+    const ok = await ts.ensureLanguage('zig');
+    expect(ok).toBe(true);
+
+    const code = [
+      'const Point = struct { x: i32, y: i32 };',
+      'pub fn add(a: i32, b: i32) i32 {',
+      '    return a + b;',
+      '}',
+      'pub fn mul(a: i32, b: i32) i32 {',
+      '    return a * b;',
+      '}',
+    ].join('\n');
+
+    const { host, keys } = createTestHarness(code, {
+      uri: 'file:///main.zig',
+      languageId: 'zig',
+      treeSitter: ts,
+    });
+
+    // Jump to first function and check inner vs around
+    await keys(']', 'f');
+    expect(host.getPrimarySelectedText()).toContain('pub fn add');
+    await keys('m', 'i', 'f');
+    expect(host.getPrimarySelectedText().trim()).toBe('return a + b;');
+    await keys('m', 'a', 'f');
+    expect(host.getPrimarySelectedText()).toContain('pub fn add');
+
+    // Jump to next function `mul` via TreeCursor
+    await keys(';', ']', 'f');
+    expect(host.getPrimarySelectedText()).toContain('pub fn mul');
+
+    // Incremental edit: rename `add` -> `sum` in-place and re-query
+    const edited = code.replace('add', 'sum');
+    const idx = code.indexOf('add');
+    ts.applyEdit('file:///main.zig', {
+      startIndex: idx,
+      oldEndIndex: idx + 3,
+      newEndIndex: idx + 3,
+      startPosition: { row: 1, column: 7 },
+      oldEndPosition: { row: 1, column: 10 },
+      newEndPosition: { row: 1, column: 10 },
+    });
+    const nextFn = ts.findAdjacentTextObject('file:///main.zig', 'zig', edited, 0, 'function', 'next');
+    expect(nextFn).not.toBeNull();
+    expect(edited.slice(nextFn!.start, nextFn!.end)).toContain('pub fn sum');
+  });
+
+  it('downloads missing grammars on-demand into cacheDir and reuses disk cache', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'helix-ts-cache-'));
+    const realZigWasm = fs.readFileSync(path.resolve('node_modules/tree-sitter-wasms/out/tree-sitter-zig.wasm'));
+    let fetchCalls = 0;
+
+    const mgr = new TreeSitterManager([path.resolve('node_modules/web-tree-sitter')], {
+      cacheDir,
+      autoDownload: true,
+      downloadBaseUrls: ['https://example.invalid/grammars'],
+      fetchImpl: (async () => {
+        fetchCalls++;
+        return new Response(realZigWasm, { status: 200 });
+      }) as unknown as typeof fetch,
+    });
+
+    try {
+      expect(await mgr.ensureLanguage('zig')).toBe(true);
+      expect(fetchCalls).toBe(1);
+      expect(fs.existsSync(path.join(cacheDir, 'tree-sitter-zig.wasm'))).toBe(true);
+
+      // Second manager pointing to same cacheDir should load straight from disk with 0 fetches
+      const mgr2 = new TreeSitterManager([path.resolve('node_modules/web-tree-sitter')], {
+        cacheDir,
+        autoDownload: true,
+        downloadBaseUrls: ['https://example.invalid/grammars'],
+        fetchImpl: (async () => {
+          fetchCalls++;
+          return new Response(null, { status: 500 });
+        }) as unknown as typeof fetch,
+      });
+      expect(await mgr2.ensureLanguage('zig')).toBe(true);
+      expect(fetchCalls).toBe(1);
+      mgr2.dispose();
+    } finally {
+      mgr.dispose();
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -27,6 +27,8 @@ export class HelixTipsController implements vscode.Disposable {
   private nextTimer: NodeJS.Timeout | undefined;
   private sidebarOpen = true;
   private disposed = false;
+  private cachedSettings = { enabled: true, intervalMs: 90_000, readingWpm: 160 };
+  private cachedMinimapEnabled = true;
 
   constructor(
     private readonly isExtensionEnabled: () => boolean,
@@ -45,21 +47,28 @@ export class HelixTipsController implements vscode.Disposable {
     this.refreshFromConfig(true);
   }
 
-  private getSettings(): { enabled: boolean; intervalMs: number; readingWpm: number } {
+  private reloadCachedSettings(): { enabled: boolean; intervalMs: number; readingWpm: number } {
     const cfg = vscode.workspace.getConfiguration('helix');
     const enabled = cfg.get<boolean>('learningHints.enabled', true);
     const intervalSec = Math.max(15, cfg.get<number>('learningHints.intervalSeconds', 90));
     const readingWpm = Math.max(80, Math.min(400, cfg.get<number>('learningHints.readingWpm', 160)));
-    return { enabled, intervalMs: intervalSec * 1_000, readingWpm };
+    this.cachedSettings = { enabled, intervalMs: intervalSec * 1_000, readingWpm };
+    this.cachedMinimapEnabled = vscode.workspace
+      .getConfiguration('editor')
+      .get<boolean>('minimap.enabled', true);
+    return this.cachedSettings;
   }
 
   refreshFromConfig(isInitial = false): void {
     if (this.disposed) return;
-    const { enabled, intervalMs } = this.getSettings();
+    const { enabled, intervalMs } = this.reloadCachedSettings();
     if (!enabled || !this.isExtensionEnabled()) {
       this.dismiss(false);
       this.clearNextTimer();
       return;
+    }
+    if (this.activeTip) {
+      this.rerender();
     }
     this.scheduleNext(isInitial ? Math.min(INITIAL_DELAY_MS, intervalMs) : intervalMs);
   }
@@ -98,7 +107,7 @@ export class HelixTipsController implements vscode.Disposable {
    */
   showNext(force = false): void {
     if (this.disposed) return;
-    const { enabled, intervalMs, readingWpm } = this.getSettings();
+    const { enabled, intervalMs, readingWpm } = this.cachedSettings;
     if (!force && (!enabled || !this.isExtensionEnabled())) {
       this.dismiss(false);
       this.clearNextTimer();
@@ -128,7 +137,7 @@ export class HelixTipsController implements vscode.Disposable {
     this.activeTip = null;
     this.clearDecorations();
     if (reschedule) {
-      const { enabled, intervalMs } = this.getSettings();
+      const { enabled, intervalMs } = this.cachedSettings;
       if (enabled && this.isExtensionEnabled()) {
         this.scheduleNext(intervalMs);
       }
@@ -170,9 +179,7 @@ export class HelixTipsController implements vscode.Disposable {
 
     const visibleTop = editor.visibleRanges[0]?.start.line ?? 0;
     const anchorLine = Math.min(visibleTop + 1, lineCount - 1);
-    const minimapEnabled = vscode.workspace
-      .getConfiguration('editor')
-      .get<boolean>('minimap.enabled', true);
+    const minimapEnabled = this.cachedMinimapEnabled;
     const editorColumns = Math.max(1, vscode.window.tabGroups.all.length);
 
     const layout = buildTipCardLayout(minimapEnabled, editorColumns, this.sidebarOpen);

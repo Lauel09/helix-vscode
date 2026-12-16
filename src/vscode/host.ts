@@ -82,6 +82,10 @@ export class VSCodeHost implements HostBridge {
     return this.editor?.document.getText() ?? '';
   }
 
+  getVersion(): number {
+    return this.editor?.document.version ?? -1;
+  }
+
   getEol(): '\n' | '\r\n' {
     return this.editor?.document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
   }
@@ -141,11 +145,12 @@ export class VSCodeHost implements HostBridge {
     this.isInternalUpdate = true;
     try {
       // VS Code treats selections[0] as the primary selection.
-      const ordered: HelixRange[] = [
-        ranges[primaryIndex] ?? ranges[0],
-        ...ranges.filter((_, idx) => idx !== primaryIndex),
-      ];
-      const text = editor.document.getText();
+      const ordered: HelixRange[] =
+        ranges.length === 1
+          ? ranges
+          : [ranges[primaryIndex] ?? ranges[0], ...ranges.filter((_, idx) => idx !== primaryIndex)];
+      const doc = editor.document;
+      const isCrlf = doc.eol === vscode.EndOfLine.CRLF;
       const isModal = this.engine.mode !== 'insert';
 
       const vsSelections = ordered.map((r) => {
@@ -154,17 +159,21 @@ export class VSCodeHost implements HostBridge {
         // selection at the cursor character so VS Code draws ONE crisp block cursor directly on
         // that char instead of a 2-char highlight + single-char selectionHighlight spam across the file!
         if (isModal && len <= 1) {
-          const cursorOffset =
-            r.head > r.anchor
-              ? Math.max(0, r.head - (r.head >= 2 && text[r.head - 2] === '\r' && text[r.head - 1] === '\n' ? 2 : 1))
-              : Math.min(r.head, text.length);
-          const pos = editor.document.positionAt(cursorOffset);
+          let cursorOffset: number;
+          if (r.head > r.anchor) {
+            let step = 1;
+            if (isCrlf && r.head >= 2) {
+              const pair = doc.getText(new vscode.Range(doc.positionAt(r.head - 2), doc.positionAt(r.head)));
+              if (pair === '\r\n') step = 2;
+            }
+            cursorOffset = Math.max(0, r.head - step);
+          } else {
+            cursorOffset = Math.max(0, r.head);
+          }
+          const pos = doc.positionAt(cursorOffset);
           return new vscode.Selection(pos, pos);
         }
-        return new vscode.Selection(
-          editor.document.positionAt(r.anchor),
-          editor.document.positionAt(r.head),
-        );
+        return new vscode.Selection(doc.positionAt(r.anchor), doc.positionAt(r.head));
       });
       this.lastProgrammaticSnapshot = {
         uri: editor.document.uri.toString(),

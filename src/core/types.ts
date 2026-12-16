@@ -172,6 +172,8 @@ export interface HostBridge {
   getUri(): string;
   getLanguageId(): string;
   getText(): string;
+  /** Optional monotonic document version for zero-copy document sync */
+  getVersion?(): number;
   getEol(): '\n' | '\r\n';
   getTabSize(): number;
   getInsertSpaces(): boolean;

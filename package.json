@@ -2,7 +2,7 @@
   "name": "helix",
   "displayName": "Helix Editor for VS Code",
   "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "publisher": "lauel09",
   "author": "Siddharth Upadhyay",
   "license": "MIT",
@@ -193,6 +193,14 @@
       {
         "command": "helix.toggleLearningHints",
         "title": "Helix: Toggle Learning Hints"
+      },
+      {
+        "command": "helix.toggleSmoothCursor",
+        "title": "Helix: Toggle Smooth Cursor"
+      },
+      {
+        "command": "helix.clearGrammarCache",
+        "title": "Helix: Clear Tree-sitter Grammar Cache"
       }
     ],
     "keybindings": [
@@ -994,6 +1002,11 @@
           "default": true,
           "description": "Apply a subtle, readable highlight to the active cursor line."
         },
+        "helix.smoothCursor": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable smooth butter-like cursor glide animation across all Helix motions (w, b, e, h, j, k, l, etc.). Automatically syncs VS Code's editor.cursorSmoothCaretAnimation and restores your original setting when disabled."
+        },
         "helix.activeLineNumberColor": {
           "type": "string",
           "default": "auto",
@@ -1070,6 +1083,16 @@
           "type": "boolean",
           "default": true,
           "description": "Enable web-tree-sitter WASM syntax parsing for AST motions and textobjects."
+        },
+        "helix.treeSitter.autoDownload": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically download Tree-sitter language WASM grammars on-demand the first time a language is opened and cache them locally on disk."
+        },
+        "helix.treeSitter.wasmBaseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional custom base URL for downloading Tree-sitter WASM grammars (leave empty to use jsDelivr CDN with unpkg fallback)."
         },
         "helix.cursorShape.normal": {
           "type": "string",

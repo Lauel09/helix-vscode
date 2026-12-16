@@ -33,12 +33,23 @@ export function compileHelixRegex(pattern: string, smartCase = true): RegExp | n
   }
 }
 
+let lastWholeDocCache: {
+  text: string;
+  pattern: string;
+  smartCase: boolean;
+  matches: SearchMatch[];
+} | null = null;
+
 export function findAllMatches(
   doc: TextDocumentModel,
   pattern: string,
   smartCase = true,
   bounds?: { start: number; end: number },
 ): SearchMatch[] {
+  if (!bounds && lastWholeDocCache && lastWholeDocCache.text === doc.text && lastWholeDocCache.pattern === pattern && lastWholeDocCache.smartCase === smartCase) {
+    return lastWholeDocCache.matches;
+  }
+
   const regex = compileHelixRegex(pattern, smartCase);
   if (!regex) return [];
 
@@ -55,6 +66,10 @@ export function findAllMatches(
       regex.lastIndex++;
       if (regex.lastIndex > text.length) break;
     }
+  }
+
+  if (!bounds) {
+    lastWholeDocCache = { text: doc.text, pattern, smartCase, matches };
   }
   return matches;
 }
@@ -84,7 +99,24 @@ export function searchNextOrPrev(
   let wrapped = false;
 
   if (direction === 'next') {
-    idx = matches.findIndex((m) => m.start > pFrom && (m.start >= pTo || m.end > pTo));
+    // Binary search for first match with start > pFrom, then check (start >= pTo || end > pTo)
+    let lo = 0;
+    let hi = matches.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (matches[mid].start <= pFrom) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    for (let i = lo; i < matches.length; i++) {
+      const m = matches[i];
+      if (m.start >= pTo || m.end > pTo) {
+        idx = i;
+        break;
+      }
+    }
     if (idx === -1) {
       if (!options.wrapAround) {
         return { selections, wrapped: false, found: false, total: matches.length, index: -1 };
@@ -96,13 +128,19 @@ export function searchNextOrPrev(
       idx = (idx + count - 1) % matches.length;
     }
   } else {
-    for (let i = matches.length - 1; i >= 0; i--) {
-      if (matches[i].start < pFrom) {
-        idx = i;
-        break;
+    // Binary search for last match with start < pFrom
+    let lo = 0;
+    let hi = matches.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (matches[mid].start < pFrom) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
     }
-    if (idx === -1) {
+    idx = lo - 1;
+    if (idx < 0) {
       if (!options.wrapAround) {
         return { selections, wrapped: false, found: false, total: matches.length, index: -1 };
       }

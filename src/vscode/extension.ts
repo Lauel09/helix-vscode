@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { DEFAULT_CONFIG, mergeUserConfig, parseHelixConfigToml } from '../core/config';
 import { HelixEngine } from '../core/engine';
 import { HelixConfig, HelixRange } from '../core/types';
-import { TreeSitterManager } from '../treesitter/provider';
+import { DEFAULT_WASM_BASE_URLS, TreeSitterManager } from '../treesitter/provider';
 import { VSCodeHost } from './host';
 import { HelixMenuController, openHelixCommandPalette } from './menus';
 import { HelixTipsController } from './tips';
@@ -26,21 +26,56 @@ function enqueueKeyWork(fn: () => Promise<void>): Promise<void> {
   return keyQueue;
 }
 
+function computeNewEndPosition(
+  start: vscode.Position,
+  insertedText: string,
+): { row: number; column: number } {
+  const lastNewline = insertedText.lastIndexOf('\n');
+  if (lastNewline === -1) {
+    return { row: start.line, column: start.character + insertedText.length };
+  }
+  let lines = 1;
+  let idx = insertedText.indexOf('\n');
+  while (idx !== -1 && idx < lastNewline) {
+    lines++;
+    idx = insertedText.indexOf('\n', idx + 1);
+  }
+  return {
+    row: start.line + lines,
+    column: insertedText.length - lastNewline - 1,
+  };
+}
+
+function buildWasmDownloadUrls(cfg: vscode.WorkspaceConfiguration): string[] {
+  const custom = cfg.get<string>('treeSitter.wasmBaseUrl', '').trim();
+  return custom ? [custom, ...DEFAULT_WASM_BASE_URLS] : DEFAULT_WASM_BASE_URLS;
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const cfg = vscode.workspace.getConfiguration('helix');
   extensionEnabled = cfg.get<boolean>('enabled', true);
+  let treeSitterEnabled = cfg.get<boolean>('treeSitter.enabled', true);
+  let cachedExcludedWebviews = cfg
+    .get<string[]>('excludedWebviews', ['claude', 'gemini', 'copilot', 'chat', 'vscode.markdown.editor'])
+    .map((s) => s.toLowerCase());
 
   ui = new HelixUI();
   menuController = new HelixMenuController();
 
-  // Initialize Tree-sitter WASM manager
+  // Initialize Tree-sitter WASM manager (runtime ships in dist/wasm; language grammars
+  // download on-demand into globalStorageUri/wasm and cache permanently on disk!)
+  const wasmCacheDir = path.join(context.globalStorageUri.fsPath, 'wasm');
   const wasmDirs = [
     path.join(context.extensionPath, 'dist', 'wasm'),
     path.join(context.extensionPath, 'node_modules', 'web-tree-sitter'),
     path.join(context.extensionPath, 'node_modules', 'tree-sitter-wasms', 'out'),
   ];
-  treeSitter = new TreeSitterManager(wasmDirs);
-  if (cfg.get<boolean>('treeSitter.enabled', true)) {
+  treeSitter = new TreeSitterManager(wasmDirs, {
+    cacheDir: wasmCacheDir,
+    autoDownload: cfg.get<boolean>('treeSitter.autoDownload', true),
+    downloadBaseUrls: buildWasmDownloadUrls(cfg),
+  });
+  if (treeSitterEnabled) {
     void treeSitter.init().then(() => {
       const lang = vscode.window.activeTextEditor?.document.languageId;
       if (lang) void treeSitter?.ensureLanguage(lang);
@@ -100,7 +135,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
     },
   );
-  if (cfg.get<boolean>('treeSitter.enabled', true)) {
+  if (treeSitterEnabled) {
     host.treeSitter = treeSitter;
   }
 
@@ -136,16 +171,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       return { nonTextNav: false, markdownPreview: false };
     }
 
-    const excluded = vscode.workspace
-      .getConfiguration('helix')
-      .get<string[]>('excludedWebviews', [
-        'claude',
-        'gemini',
-        'copilot',
-        'chat',
-        'vscode.markdown.editor',
-      ])
-      .map((s) => s.toLowerCase());
+    const excluded = cachedExcludedWebviews;
 
     let viewType = '';
     if (input instanceof vscode.TabInputWebview) {
@@ -334,6 +360,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       syncFromEditor(vscode.window.activeTextEditor);
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(false);
+      void ui?.applySmoothCursor(false, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -341,6 +368,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       extensionEnabled = false;
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(true);
+      void ui?.applySmoothCursor(true, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -349,6 +377,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (extensionEnabled) syncFromEditor(vscode.window.activeTextEditor);
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
+      void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
       tipsController?.refreshFromConfig();
     }),
 
@@ -358,6 +387,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       ui?.refreshDecorationsFromSettings();
       syncContextAndTypeSub();
       void ui?.applyActiveLineNumberColor(!extensionEnabled);
+      void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
       vscode.window.showInformationMessage('Helix: Configuration reloaded');
     }),
 
@@ -419,6 +449,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       vscode.window.showInformationMessage(`Helix: Learning hints ${next ? 'enabled' : 'disabled'}`);
     }),
 
+    vscode.commands.registerCommand('helix.toggleSmoothCursor', async () => {
+      const vsCfg = vscode.workspace.getConfiguration('helix');
+      const next = !vsCfg.get<boolean>('smoothCursor', true);
+      await vsCfg.update('smoothCursor', next, vscode.ConfigurationTarget.Global);
+      ui?.refreshDecorationsFromSettings();
+      await ui?.applySmoothCursor(!extensionEnabled, context.globalState);
+      vscode.window.showInformationMessage(`Helix: Smooth cursor ${next ? 'enabled' : 'disabled'}`);
+    }),
+
+    vscode.commands.registerCommand('helix.clearGrammarCache', () => {
+      const removed = treeSitter?.clearDiskCache() ?? 0;
+      vscode.window.showInformationMessage(
+        removed > 0
+          ? `Helix: Cleared ${removed} cached Tree-sitter grammar file(s)`
+          : 'Helix: Tree-sitter grammar cache is already empty',
+      );
+    }),
+
     // === Editor & Workspace Event Listeners ===
     vscode.window.tabGroups.onDidChangeTabs(() => {
       const sig = getActiveTabSignature();
@@ -438,7 +486,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       host?.trackActiveEditorChange(editor);
       host?.clearProgrammaticSnapshot();
       if (editor) {
-        if (cfg.get<boolean>('treeSitter.enabled', true)) {
+        if (treeSitterEnabled) {
           void treeSitter?.ensureLanguage(editor.document.languageId);
         }
         syncFromEditor(editor);
@@ -452,23 +500,35 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.onDidChangeTextEditorSelection((e) => {
       if (e.textEditor !== vscode.window.activeTextEditor || !engine || !host) return;
       const uri = e.textEditor.document.uri.toString();
-      // Ignore only exact async echoes of our own setSelections() call!
-      // Any other selection change (mouse clicks, external commands, AND VS Code restoring a
-      // tab's saved cursor/scroll position with e.kind === undefined) syncs immediately!
-      if (!host.isInternalUpdate && !host.isProgrammaticSelectionEcho(uri, e.selections)) {
-        syncFromEditor(e.textEditor);
-        ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
+      // Ignore exact async echoes of our own setSelections() call — setSelections() already
+      // synchronously updated secondary selections, cursor-line highlight, and diagnostics!
+      if (host.isInternalUpdate || host.isProgrammaticSelectionEcho(uri, e.selections)) {
+        return;
       }
+      syncFromEditor(e.textEditor);
+      ui?.updateSecondarySelections(e.textEditor, engine.selections.ranges, engine.selections.primaryIndex);
       ui?.updateCursorLineHighlight(e.textEditor, !extensionEnabled);
       ui?.updateDiagnostics(e.textEditor, !extensionEnabled);
     }),
 
     vscode.languages.onDidChangeDiagnostics((e) => {
       const active = vscode.window.activeTextEditor;
-      if (!active) return;
-      if (e.uris.some((u) => u.toString() === active.document.uri.toString())) {
+      const activeUri = active?.document.uri.toString();
+      let activeAffected = false;
+      for (const u of e.uris) {
+        const str = u.toString();
+        ui?.invalidateDiagnosticsForUri(str);
+        if (str === activeUri) activeAffected = true;
+      }
+      if (active && activeAffected) {
         ui?.updateDiagnostics(active, !extensionEnabled);
       }
+    }),
+
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      const uri = doc.uri.toString();
+      treeSitter?.evict(uri);
+      ui?.invalidateDiagnosticsForUri(uri);
     }),
 
     vscode.window.onDidChangeTextEditorVisibleRanges((e) => {
@@ -485,7 +545,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (!vscode.window.activeTextEditor && e.document.languageId === 'markdown') return;
       host?.trackDocumentModified(e.document);
-      treeSitter?.invalidate(e.document.uri.toString());
+      const uri = e.document.uri.toString();
+      if (treeSitter && e.contentChanges.length > 0) {
+        if (e.contentChanges.length > 32) {
+          treeSitter.evict(uri);
+        } else {
+          for (const change of e.contentChanges) {
+            treeSitter.applyEdit(uri, {
+              startIndex: change.rangeOffset,
+              oldEndIndex: change.rangeOffset + change.rangeLength,
+              newEndIndex: change.rangeOffset + change.text.length,
+              startPosition: { row: change.range.start.line, column: change.range.start.character },
+              oldEndPosition: { row: change.range.end.line, column: change.range.end.character },
+              newEndPosition: computeNewEndPosition(change.range.start, change.text),
+            });
+          }
+        }
+      }
       // Record inserted text during Insert mode for `.` repeat!
       if (
         engine?.mode === 'insert' &&
@@ -501,12 +577,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     vscode.workspace.onDidChangeConfiguration(async (e) => {
+      if (e.affectsConfiguration('editor.minimap.enabled')) {
+        tipsController?.refreshFromConfig();
+      }
       if (e.affectsConfiguration('helix') || e.affectsConfiguration('workbench.colorTheme')) {
+        const freshCfg = vscode.workspace.getConfiguration('helix');
+        treeSitterEnabled = freshCfg.get<boolean>('treeSitter.enabled', true);
+        cachedExcludedWebviews = freshCfg
+          .get<string[]>('excludedWebviews', ['claude', 'gemini', 'copilot', 'chat', 'vscode.markdown.editor'])
+          .map((s) => s.toLowerCase());
+        treeSitter?.updateOptions({
+          autoDownload: freshCfg.get<boolean>('treeSitter.autoDownload', true),
+          downloadBaseUrls: buildWasmDownloadUrls(freshCfg),
+        });
+        if (host) {
+          host.treeSitter = treeSitterEnabled ? treeSitter : undefined;
+        }
         const next = await loadConfig();
         engine?.updateConfig(next);
         ui?.refreshDecorationsFromSettings();
         syncContextAndTypeSub();
         void ui?.applyActiveLineNumberColor(!extensionEnabled);
+        void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
         tipsController?.refreshFromConfig();
       }
     }),
@@ -524,6 +616,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   lastActiveTabSignature = getActiveTabSignature();
   syncContextAndTypeSub();
   void ui?.applyActiveLineNumberColor(!extensionEnabled);
+  void ui?.applySmoothCursor(!extensionEnabled, context.globalState);
 }
 
 export function deactivate(): void {

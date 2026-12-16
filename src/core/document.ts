@@ -114,13 +114,36 @@ export class TextDocumentModel {
    */
   applyEdits(edits: TextEdit[]): string {
     if (edits.length === 0) return this._text;
-    const sorted = [...edits].sort((a, b) => b.start - a.start || b.end - a.end);
-    let next = this._text;
-    for (const edit of sorted) {
-      const s = Math.max(0, Math.min(edit.start, next.length));
-      const e = Math.max(s, Math.min(edit.end, next.length));
-      next = next.slice(0, s) + edit.newText + next.slice(e);
+    const text = this._text;
+    const len = text.length;
+    if (edits.length === 1) {
+      const edit = edits[0];
+      const s = Math.max(0, Math.min(edit.start, len));
+      const e = Math.max(s, Math.min(edit.end, len));
+      const next = text.slice(0, s) + edit.newText + text.slice(e);
+      this.setText(next);
+      return next;
     }
+    // Sort ascending by start offset and assemble in a single O(N) pass
+    const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
+    const chunks: string[] = [];
+    let cursor = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const edit = sorted[i];
+      const s = Math.max(cursor, Math.min(edit.start, len));
+      const e = Math.max(s, Math.min(edit.end, len));
+      if (s > cursor) {
+        chunks.push(text.slice(cursor, s));
+      }
+      if (edit.newText.length > 0) {
+        chunks.push(edit.newText);
+      }
+      cursor = e;
+    }
+    if (cursor < len) {
+      chunks.push(text.slice(cursor));
+    }
+    const next = chunks.join('');
     this.setText(next);
     return next;
   }
@@ -146,10 +169,11 @@ export class TextDocumentModel {
 
 function computeLineStarts(text: string): number[] {
   const starts: number[] = [0];
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) {
-      starts.push(i + 1);
-    }
+  let idx = text.indexOf('\n');
+  while (idx !== -1) {
+    const next = idx + 1;
+    starts.push(next);
+    idx = text.indexOf('\n', next);
   }
   return starts;
 }

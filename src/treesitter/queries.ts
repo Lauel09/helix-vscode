@@ -29,9 +29,29 @@ export const LANGUAGE_TO_WASM: Record<string, string> = {
   php: 'tree-sitter-php.wasm',
   yaml: 'tree-sitter-yaml.wasm',
   toml: 'tree-sitter-toml.wasm',
+  // Extended languages available via on-demand download from tree-sitter-wasms
+  zig: 'tree-sitter-zig.wasm',
+  swift: 'tree-sitter-swift.wasm',
+  kotlin: 'tree-sitter-kotlin.wasm',
+  lua: 'tree-sitter-lua.wasm',
+  dart: 'tree-sitter-dart.wasm',
+  elixir: 'tree-sitter-elixir.wasm',
+  elm: 'tree-sitter-elm.wasm',
+  ocaml: 'tree-sitter-ocaml.wasm',
+  'objective-c': 'tree-sitter-objc.wasm',
+  'objective-cpp': 'tree-sitter-objc.wasm',
+  scala: 'tree-sitter-scala.wasm',
+  solidity: 'tree-sitter-solidity.wasm',
+  vue: 'tree-sitter-vue.wasm',
+  rescript: 'tree-sitter-rescript.wasm',
+  elisp: 'tree-sitter-elisp.wasm',
+  ql: 'tree-sitter-ql.wasm',
+  tlaplus: 'tree-sitter-tlaplus.wasm',
+  systemrdl: 'tree-sitter-systemrdl.wasm',
+  erb: 'tree-sitter-embedded_template.wasm',
 };
 
-const FUNCTION_NODE_TYPES = new Set([
+export const FUNCTION_NODE_TYPES = new Set([
   'function_declaration',
   'function_definition',
   'function_expression',
@@ -42,20 +62,27 @@ const FUNCTION_NODE_TYPES = new Set([
   'func_literal',
   'closure_expression',
   'lambda',
+  'lambda_literal',
   'method',
   'singleton_method',
   'function',
   'generator_function_declaration',
   'generator_function',
+  'local_function',
+  'function_signature',
+  'anonymous_function',
 ]);
 
-const CLASS_NODE_TYPES = new Set([
+export const CLASS_NODE_TYPES = new Set([
   'class_declaration',
   'class_definition',
   'class_expression',
   'interface_declaration',
   'type_alias_declaration',
   'enum_declaration',
+  'struct_declaration',
+  'union_declaration',
+  'error_set_declaration',
   'struct_item',
   'enum_item',
   'trait_item',
@@ -66,21 +93,28 @@ const CLASS_NODE_TYPES = new Set([
   'class_specifier',
   'enum_specifier',
   'record_declaration',
+  'object_declaration',
+  'protocol_declaration',
+  'extension_declaration',
+  'trait_definition',
+  'contract_declaration',
   'module',
   'class',
 ]);
 
-const COMMENT_NODE_TYPES = new Set([
+export const COMMENT_NODE_TYPES = new Set([
   'comment',
   'line_comment',
   'block_comment',
   'doc_comment',
+  'multiline_comment',
 ]);
 
-const PARAMETER_CONTAINER_TYPES = new Set([
+export const PARAMETER_CONTAINER_TYPES = new Set([
   'formal_parameters',
   'parameters',
   'parameter_list',
+  'function_value_parameters',
   'arguments',
   'argument_list',
   'type_parameters',
@@ -88,15 +122,46 @@ const PARAMETER_CONTAINER_TYPES = new Set([
   'closure_parameters',
 ]);
 
-const ENTRY_NODE_TYPES = new Set([
+export const ENTRY_NODE_TYPES = new Set([
   'pair',
   'property',
   'shorthand_property_identifier',
   'field_initializer',
+  'field_declaration',
+  'container_field',
   'keyed_element',
   'dictionary_splat',
   'block_mapping_pair',
 ]);
+
+export const DIRECT_TEST_NODE_TYPES = new Set([
+  'test_declaration',
+]);
+
+/** Fast zero-allocation pre-filter for TreeCursor traversal before materializing SyntaxNode */
+export function maybeMatchesTextObjectType(
+  nodeType: string,
+  isNamed: boolean,
+  parentType: string | null,
+  kind: TextObjectKind,
+): boolean {
+  switch (kind) {
+    case 'function':
+      return FUNCTION_NODE_TYPES.has(nodeType);
+    case 'class':
+      return CLASS_NODE_TYPES.has(nodeType);
+    case 'comment':
+      return COMMENT_NODE_TYPES.has(nodeType);
+    case 'entry':
+      return ENTRY_NODE_TYPES.has(nodeType);
+    case 'parameter':
+      return isNamed && parentType !== null && PARAMETER_CONTAINER_TYPES.has(parentType);
+    case 'test':
+      return DIRECT_TEST_NODE_TYPES.has(nodeType) || FUNCTION_NODE_TYPES.has(nodeType);
+    default:
+      return false;
+  }
+}
 
 export function matchesTextObjectKind(node: Parser.SyntaxNode, kind: TextObjectKind): boolean {
   const t = node.type;
@@ -116,6 +181,7 @@ export function matchesTextObjectKind(node: Parser.SyntaxNode, kind: TextObjectK
         PARAMETER_CONTAINER_TYPES.has(node.parent.type)
       );
     case 'test':
+      if (DIRECT_TEST_NODE_TYPES.has(t)) return true;
       if (!FUNCTION_NODE_TYPES.has(t)) return false;
       return isTestNode(node);
     default:

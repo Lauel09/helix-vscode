@@ -151,6 +151,19 @@ export class SelectionSet {
    * tracking the primary selection index accurately.
    */
   normalize(doc: TextDocumentModel, ensureBlock = true): SelectionSet {
+    // Fast path for the 99% single-selection case (zero wrapper objects, zero sorting)
+    if (this.ranges.length === 1) {
+      const r = this.ranges[0];
+      const normalized = ensureBlock
+        ? ensureNonEmpty(r, doc)
+        : {
+            anchor: Math.max(0, Math.min(r.anchor, doc.length)),
+            head: Math.max(0, Math.min(r.head, doc.length)),
+            stickyColumn: r.stickyColumn,
+          };
+      return new SelectionSet([normalized], 0);
+    }
+
     const tagged = this.ranges.map((r, idx) => ({
       range: ensureBlock ? ensureNonEmpty(r, doc) : {
         anchor: Math.max(0, Math.min(r.anchor, doc.length)),
