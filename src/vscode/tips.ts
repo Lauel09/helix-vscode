@@ -1,45 +1,8 @@
 import * as vscode from 'vscode';
-import { computeTipDisplayMs, HelixTip, HelixTipRotator } from '../core/tips';
+import { buildTipCardLayout, computeTipDisplayMs, HelixTip, HelixTipRotator } from '../core/tips';
 
 const INITIAL_DELAY_MS = 10_000;
 const INSERT_RETRY_DELAY_MS = 10_000;
-
-const CARD_WIDTH_PX = 500;
-const HEADER_HEIGHT_PX = 48;
-
-function buildHeaderCss(leftExpr: string): string {
-  return (
-    `none; position: absolute; left: ${leftExpr}; top: 0px; ` +
-    `width: ${CARD_WIDTH_PX}px; height: ${HEADER_HEIGHT_PX}px; ` +
-    'box-sizing: border-box; padding: 0 22px; display: flex; align-items: center; ' +
-    'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; ' +
-    'font-size: 18px; font-weight: 600; letter-spacing: 0.01em; ' +
-    'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ' +
-    'background: color-mix(in srgb, var(--vscode-editorWidget-background, #252526) 38%, transparent); ' +
-    'border: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 45%, transparent); ' +
-    'border-bottom: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 22%, transparent); ' +
-    'border-radius: 12px 12px 0 0; ' +
-    'backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); ' +
-    'pointer-events: none; z-index: 50;'
-  );
-}
-
-function buildBodyCss(leftExpr: string): string {
-  return (
-    `none; position: absolute; left: ${leftExpr}; top: ${HEADER_HEIGHT_PX}px; ` +
-    `width: ${CARD_WIDTH_PX}px; height: auto; ` +
-    'box-sizing: border-box; padding: 14px 22px 18px 22px; display: block; ' +
-    'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; ' +
-    'font-size: 17px; font-weight: 400; line-height: 1.5; letter-spacing: 0.01em; ' +
-    'white-space: normal; word-wrap: break-word; overflow-wrap: break-word; ' +
-    'background: color-mix(in srgb, var(--vscode-editorWidget-background, #252526) 38%, transparent); ' +
-    'border: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 45%, transparent); ' +
-    'border-top: none; border-radius: 0 0 12px 12px; ' +
-    'box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24); ' +
-    'backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); ' +
-    'pointer-events: none; z-index: 50;'
-  );
-}
 
 /**
  * Floating semi-transparent Helix learning card pinned in the top-right corner
@@ -48,7 +11,8 @@ function buildBodyCss(leftExpr: string): string {
  * - Positioned with `position: absolute` + `calc(100vw - ...)` inside `.view-line`
  *   (because Monaco sets `contain: strict` on its 1,000,000px `.lines-content` canvas,
  *   which makes `position: fixed; right:` go off-screen).
- * - Large, clean sans-serif typography (`18px`/`17px`) with true CSS word wrapping.
+ * - Viewport-proportional sizing, typography, and spacing via CSS `clamp(..., min(vw, vh), ...)`
+ *   so the card scales cleanly from 13" laptops up to large desktop displays.
  * - Semi-transparent frosted glass (`color-mix` + `backdrop-filter: blur`) adapting to any theme.
  * - `pointer-events: none` so it never interferes with editing or clicks.
  * - Auto-hides after a comfortable human reading duration and pauses during Insert mode.
@@ -193,9 +157,7 @@ export class HelixTipsController implements vscode.Disposable {
       .getConfiguration('editor')
       .get<boolean>('minimap.enabled', true);
 
-    // Keep a crisp ~28px breathing gap to the left of the minimap across screen sizes
-    const rightReservePx = minimapEnabled ? CARD_WIDTH_PX + 310 : CARD_WIDTH_PX + 160;
-    const leftExpr = `max(440px, calc(100vw - ${rightReservePx}px))`;
+    const layout = buildTipCardLayout(minimapEnabled);
 
     const headerText = `✦  ${tip.keys}   ·   ${tip.category}`;
     const bodyText = tip.text.replace(/\r?\n/g, ' ');
@@ -206,11 +168,11 @@ export class HelixTipsController implements vscode.Disposable {
         renderOptions: {
           before: {
             contentText: headerText,
-            textDecoration: buildHeaderCss(leftExpr),
+            textDecoration: layout.headerCss,
           },
           after: {
             contentText: bodyText,
-            textDecoration: buildBodyCss(leftExpr),
+            textDecoration: layout.bodyCss,
           },
         },
       },

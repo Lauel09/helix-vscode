@@ -313,3 +313,68 @@ export class HelixTipRotator {
     this.queue = copy;
   }
 }
+
+export interface TipCardLayout {
+  width: string;
+  headerHeight: string;
+  left: string;
+  headerCss: string;
+  bodyCss: string;
+}
+
+const CARD_WIDTH_CSS = 'clamp(260px, min(21vw, 35vh), 500px)';
+const HEADER_HEIGHT_CSS = 'clamp(32px, min(2.05vw, 3.4vh), 48px)';
+const HEADER_FONT_CSS = 'clamp(12.5px, min(0.78vw, 1.3vh), 18px)';
+const BODY_FONT_CSS = 'clamp(12px, min(0.74vw, 1.25vh), 17px)';
+const PADDING_X_CSS = 'clamp(12px, min(0.92vw, 1.55vh), 22px)';
+const BODY_PAD_TOP_CSS = 'clamp(9px, min(0.6vw, 1.0vh), 14px)';
+const BODY_PAD_BOTTOM_CSS = 'clamp(11px, min(0.76vw, 1.25vh), 18px)';
+const RADIUS_CSS = 'clamp(8px, min(0.5vw, 0.85vh), 12px)';
+
+/**
+ * Build viewport-proportional CSS for the floating top-right Helix learning card
+ * so its size, typography, spacing, and placement scale smoothly from 13" laptops
+ * up to large desktop displays.
+ */
+export function buildTipCardLayout(minimapEnabled: boolean): TipCardLayout {
+  const rightOffsetCss = minimapEnabled
+    ? 'clamp(220px, 14vw, 310px)'
+    : 'clamp(110px, 7.5vw, 160px)';
+  const left = `max(24px, calc(100vw - ${CARD_WIDTH_CSS} - ${rightOffsetCss}))`;
+
+  const headerCss =
+    `none; position: absolute; left: ${left}; top: 0px; ` +
+    `width: ${CARD_WIDTH_CSS}; height: ${HEADER_HEIGHT_CSS}; ` +
+    `box-sizing: border-box; padding: 0 ${PADDING_X_CSS}; display: flex; align-items: center; ` +
+    'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; ' +
+    `font-size: ${HEADER_FONT_CSS}; font-weight: 600; letter-spacing: 0.01em; ` +
+    'white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ' +
+    'background: color-mix(in srgb, var(--vscode-editorWidget-background, #252526) 38%, transparent); ' +
+    'border: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 45%, transparent); ' +
+    'border-bottom: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 22%, transparent); ' +
+    `border-radius: ${RADIUS_CSS} ${RADIUS_CSS} 0 0; ` +
+    'backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); ' +
+    'pointer-events: none; z-index: 50;';
+
+  const bodyCss =
+    `none; position: absolute; left: ${left}; top: ${HEADER_HEIGHT_CSS}; ` +
+    `width: ${CARD_WIDTH_CSS}; height: auto; ` +
+    `box-sizing: border-box; padding: ${BODY_PAD_TOP_CSS} ${PADDING_X_CSS} ${BODY_PAD_BOTTOM_CSS} ${PADDING_X_CSS}; display: block; ` +
+    'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; ' +
+    `font-size: ${BODY_FONT_CSS}; font-weight: 400; line-height: 1.5; letter-spacing: 0.01em; ` +
+    'white-space: normal; word-wrap: break-word; overflow-wrap: break-word; ' +
+    'background: color-mix(in srgb, var(--vscode-editorWidget-background, #252526) 38%, transparent); ' +
+    'border: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 45%, transparent); ' +
+    `border-top: none; border-radius: 0 0 ${RADIUS_CSS} ${RADIUS_CSS}; ` +
+    'box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24); ' +
+    'backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); ' +
+    'pointer-events: none; z-index: 50;';
+
+  return {
+    width: CARD_WIDTH_CSS,
+    headerHeight: HEADER_HEIGHT_CSS,
+    left,
+    headerCss,
+    bodyCss,
+  };
+}

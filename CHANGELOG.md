@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
+
+## [1.0.6] - 2026-12-16
+
+### Added
+- **Floating Helix learning hints:** Periodic, theme-native frosted-glass tip card pinned in the top-right corner beside the minimap with 184 curated Helix tips across 11 categories, comfortable WPM-based auto-hide timing, automatic pause during Insert mode, and `Helix: Show Next Tip` / `Helix: Toggle Learning Hints` commands (`helix.learningHints.enabled`, `intervalSeconds`, `readingWpm`).
+- **README showcase screenshot** demonstrating active line highlights and inline Helix diagnostics.
+- **Changelog** (`CHANGELOG.md`) bundled for the Open VSX and VS Code Marketplace Changelog tab.
+
+### Changed
+- **Viewport-proportional learning-hint popup:** Replaced fixed desktop pixel dimensions (`500px` width, `48px` header, `18px`/`17px` fonts, fixed `440px` left floor) with responsive CSS `clamp(..., min(vw, vh), ...)` sizing and positioning so the popup scales naturally from 13" laptops (e.g. MacBook Air) up to large desktop displays.
+
+## [1.0.5] - 2026-12-15
+
+### Added
+- **Markdown Preview Helix mode:** Full read-only Helix runtime for VS Code Markdown Preview (`h`/`j`/`k`/`l`, word/WORD motions, `I`/`A`/`gh`/`gs`/`gl`, `gg`/`ge`/`G`, `Ctrl-d`/`u`/`f`/`b`, `zt`/`zz`/`zb`, counts, live `/` and `?` search, `v`/`x`/`%`/`y` selection & yank, and `H`/`L`/`Space`/`Ctrl-w`).
+- **System clipboard unification:** Unified default yank/delete/paste register (`"`) with the OS system clipboard (`+`) by default (`helix.useSystemClipboard`).
+- **Tab navigation & cursor preservation:** Bound `H`/`L` to previous/next editor tab by default and preserved cursor positions across tab switches; added `helix.excludedWebviews` (excluding `vscode.markdown.editor` and AI chat webviews).
+- **Smart block indentation** for `o`/`O`.
+
+### Fixed
+- Prevented cursor-line highlight decoration from masking multi-line selections.
+- Cached theme accent resolution and deduplicated VS Code context updates to eliminate extension host stalls.
+
+## [1.0.4] - 2026-12-15
+
+### Added
+- **Theme-adaptive active line & gutter accents:** Automatic `editorLineNumber.activeForeground` accent derivation from the active color theme (`helix.activeLineNumberColor`) and subtle active cursor-line highlight (`helix.highlightCursorLine`).
+- **Live Helix inline diagnostics:** Display LSP diagnostics inline without hovering (`cursor-line`, `all-lines`, `top-right`, or `off`) with configurable minimum severity (`helix.inlineDiagnostics`, `helix.inlineDiagnosticsMinSeverity`) and a clickable status bar summary.
+
+## [1.0.3] - 2026-12-15
+
+### Added
+- **Interactive Helix minor-mode popup menu:** Instant single-key dispatch popup for `Space`, `g`, `m`, `z`/`Z`, `Ctrl-w`, `[`, `]`, `mi`/`ma`, and `"` register selection (`helix.showWhichKey`, `helix.whichKeyDelayMs`).
+- **Helix Command Palette (`Space ?`):** Fuzzy searchable catalog of Helix commands, keybindings, typable `:` commands, and descriptions.
+
+## [1.0.2] - 2026-12-15
+
+### Fixed
+- **Word motions (`w`/`b`/`e`/`W`/`B`/`E`):** Ported exact Helix word/WORD boundary semantics.
+- **Single-character block cursor rendering** and smooth **held-key repeat** handling.
+- Documented macOS Press-and-Hold repeat setup in `README.md`.
+
+## [1.0.1] - 2026-12-15
+
+### Added
+- Extension icon (`assets/icon.png`), dark gallery banner, theme-customizable `helix.*` status bar & decoration color tokens, and README polish.
+
+## [1.0.0] - 2026-12-15
+
+### Added
+- Initial release of the selection-first Helix modal editor engine for VS Code & VSCodium:
+  - Directional `[anchor, head)` multi-selection algebra and full Normal / Insert / Select modes.
+  - All minor modes (`g`, `m`, `Space`, `z`/`Z`, `Ctrl-w`, `[`, `]`), surround (`ms`/`mr`/`md`/`mm`), and textobjects (`mi`/`ma`).
+  - 18 bundled `web-tree-sitter` WASM grammars for AST motions and textobjects with LSP fallback.
+  - Multi-cursor & regex operations (`s`, `S`, `Alt-s`, `K`, `Alt-K`, `C`, `Alt-C`, `&`, `_`, `(`, `)`, `,`, `Alt-,`).
+  - Full registers, `Q`/`q` macros, cross-file multi-selection jumplist, shell piping (`|`, `Alt-|`, `!`, `Alt-!`, `$`), typable `:` command line, and native `~/.config/helix/config.toml` support.

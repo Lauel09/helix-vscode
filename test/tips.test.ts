@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { computeTipDisplayMs, HELIX_TIPS, HelixTipRotator, wrapTipLines } from '../src/core/tips';
+import {
+  buildTipCardLayout,
+  computeTipDisplayMs,
+  HELIX_TIPS,
+  HelixTipRotator,
+  wrapTipLines,
+} from '../src/core/tips';
 
 describe('Helix learning tips catalog & rotator', () => {
   it('wraps every single catalog tip cleanly without truncating any words', () => {
@@ -62,5 +68,26 @@ describe('Helix learning tips catalog & rotator', () => {
 
     const nextCycleFirst = rotator.next()!.id;
     expect(nextCycleFirst).not.toBe(firstCycle[firstCycle.length - 1]);
+  });
+
+  it('scales learning card dimensions proportionally to viewport size and keeps header/body flush', () => {
+    const withMinimap = buildTipCardLayout(true);
+    const withoutMinimap = buildTipCardLayout(false);
+
+    // Viewport-proportional sizing via clamp + vw/vh (no fixed 500px/48px desktop lock)
+    expect(withMinimap.width).toMatch(/^clamp\(.*vw.*vh.*\)$/);
+    expect(withMinimap.headerHeight).toMatch(/^clamp\(.*vw.*vh.*\)$/);
+    expect(withMinimap.headerCss).toContain(`width: ${withMinimap.width};`);
+    expect(withMinimap.bodyCss).toContain(`width: ${withMinimap.width};`);
+    expect(withMinimap.headerCss).toContain(`height: ${withMinimap.headerHeight};`);
+    expect(withMinimap.bodyCss).toContain(`top: ${withMinimap.headerHeight};`);
+    expect(withMinimap.headerCss).toContain('font-size: clamp(');
+    expect(withMinimap.bodyCss).toContain('font-size: clamp(');
+
+    // Minimap reserve is wider than without minimap and never hard-floors at 440px
+    expect(withMinimap.left).not.toContain('max(440px');
+    expect(withMinimap.left).not.toBe(withoutMinimap.left);
+    expect(withMinimap.left).toContain(withMinimap.width);
+    expect(withoutMinimap.left).toContain(withoutMinimap.width);
   });
 });
