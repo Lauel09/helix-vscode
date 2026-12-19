@@ -2,6 +2,12 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.0.12] - 2026-12-20
+
+### Fixed
+- **Single-press `Esc` from Insert mode:** Removed `!suggestWidgetVisible`, `!parameterHintsVisible`, and `!inSnippetMode` from the `escape` keybinding `when` clause and dismissed active suggest/parameter-hint/snippet/inline-suggest popups alongside exiting Insert mode so `Esc` always enters Normal mode on the first press.
+- **Fast `Esc` → `o` race condition:** Kept `type` interception attached during Insert mode (with a direct `default:type` fast path when no custom `keys.insert` bindings exist) so rapid `Esc` followed by a Normal-mode motion like `o` is strictly serialized and never leaks literal characters into the document.
+
 ## [1.0.11] - 2026-12-16
 
 ### Changed

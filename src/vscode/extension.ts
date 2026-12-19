@@ -234,16 +234,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     setContextIfChanged('helix.nonTextNavigation', nonTextNav);
     setContextIfChanged('helix.markdownPreview', markdownPreview);
 
-    // Zero-latency Insert mode & zero overhead outside standard TextEditors:
-    // detach all text-input interception whenever no TextEditor is active (including `vscode.markdown.editor`).
-    // In Normal/Select mode we MUST intercept `type`, `replacePreviousChar`, `compositionType`,
+    // Keep text-input interception attached whenever a standard TextEditor is active (detaching
+    // outside TextEditors, including `vscode.markdown.editor`). Keeping `type` registered during
+    // Insert mode prevents the async IPC race where a fast `Esc` -> `o` inserts a literal `o`
+    // before the Extension Host can re-register `type`.
+    // In Normal/Select mode we also intercept `replacePreviousChar`, `compositionType`,
     // `compositionStart`, and `compositionEnd` — otherwise VS Code's NativeEditContext (VS Code 1.97+ /
     // VSCodium 1.143) desynchronizes on non-empty word selections (`w`/`b`/`e`) and fires
     // `replacePreviousChar({ text: "ww", replaceCharCnt: 1 })`, overwriting the selected word!
-    const hasInsertBindings = Object.keys(engine.config.keys.insert).length > 0;
     const hasActiveTextEditor = Boolean(vscode.window.activeTextEditor);
-    const needInputSubs =
-      hasActiveTextEditor && (activeModal || (extensionEnabled && isInsert && hasInsertBindings));
+    const needInputSubs = hasActiveTextEditor && extensionEnabled;
 
     const dispatchModalText = async (text: string): Promise<void> => {
       if (!engine || !text) return;
@@ -264,6 +264,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             return;
           }
           if (engine.mode === 'insert') {
+            if (Object.keys(engine.config.keys.insert).length === 0) {
+              await vscode.commands.executeCommand('default:type', args);
+              return;
+            }
             ensureEditorSynced(vscode.window.activeTextEditor);
             const consumed = await engine.handleKey(text);
             if (!consumed) {
@@ -411,6 +415,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         ensureEditorSynced(vscode.window.activeTextEditor);
         await engine.handleKey(args.key);
         syncContextAndTypeSub();
+        if (args.key === 'Escape') {
+          void Promise.resolve(vscode.commands.executeCommand('hideSuggestWidget')).catch(() => {});
+          void Promise.resolve(vscode.commands.executeCommand('closeParameterHints')).catch(() => {});
+          void Promise.resolve(vscode.commands.executeCommand('leaveSnippet')).catch(() => {});
+          void Promise.resolve(vscode.commands.executeCommand('editor.action.inlineSuggest.hide')).catch(() => {});
+        }
       });
     }),
 

@@ -2,7 +2,7 @@
   "name": "helix",
   "displayName": "Helix Editor for VS Code",
   "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "publisher": "lauel09",
   "author": "Siddharth Upadhyay",
   "license": "MIT",
@@ -232,7 +232,7 @@
           "key": "Escape",
           "sidebarOpen": true
         },
-        "when": "sideBarVisible && editorTextFocus && !helix.disabled && !markersNavigationVisible && !suggestWidgetVisible && !parameterHintsVisible && !findWidgetVisible && !inSnippetMode && !renameInputVisible"
+        "when": "sideBarVisible && editorTextFocus && !helix.disabled && !markersNavigationVisible && !findWidgetVisible && !renameInputVisible"
       },
       {
         "key": "escape",
@@ -241,7 +241,7 @@
           "key": "Escape",
           "sidebarOpen": false
         },
-        "when": "!sideBarVisible && editorTextFocus && !helix.disabled && !markersNavigationVisible && !suggestWidgetVisible && !parameterHintsVisible && !findWidgetVisible && !inSnippetMode && !renameInputVisible"
+        "when": "!sideBarVisible && editorTextFocus && !helix.disabled && !markersNavigationVisible && !findWidgetVisible && !renameInputVisible"
       },
       {
         "key": "ctrl+[",
