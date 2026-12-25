@@ -35,13 +35,21 @@ jobs:
           generate_release_notes: true
 
       - name: Publish to VS Code Marketplace
-        if: ${{ secrets.VSCE_PAT != '' }}
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx @vscode/vsce publish --no-dependencies -p "$VSCE_PAT"
+        run: |
+          if [ -n "$VSCE_PAT" ]; then
+            npx @vscode/vsce publish --no-dependencies -p "$VSCE_PAT"
+          else
+            echo "Skipping VS Code Marketplace publish (VSCE_PAT not configured)"
+          fi
 
       - name: Publish to Open VSX Registry
-        if: ${{ secrets.OVSX_PAT != '' }}
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx ovsx publish *.vsix -p "$OVSX_PAT"
+        run: |
+          if [ -n "$OVSX_PAT" ]; then
+            npx ovsx publish *.vsix -p "$OVSX_PAT"
+          else
+            echo "Skipping Open VSX publish (OVSX_PAT not configured)"
+          fi
