@@ -187,4 +187,56 @@ describe('Helix Selection Model & Motions', () => {
       'goto_next_buffer',
     ]);
   });
+
+  it('supports gw 2-char jump labels in normal and select mode', async () => {
+    const { host, engine, keys } = createTestHarness('alpha beta gamma\ndelta epsilon');
+    await keys('g', 'w');
+    expect(engine.minorMode).toBe('goto_word');
+    expect(host.activeJumpLabels.length).toBe(5);
+    const gammaTarget = host.activeJumpLabels.find((t) => host.doc.slice(t.start, t.end) === 'gamma')!;
+    expect(gammaTarget).toBeDefined();
+
+    // Type first label char -> filters labels
+    await keys(gammaTarget.label[0]);
+    expect(engine.minorMode).toBe('goto_word');
+    expect(host.jumpLabelPrefix).toBe(gammaTarget.label[0]);
+
+    // Type second label char -> jumps to gamma and clears labels
+    await keys(gammaTarget.label[1]);
+    expect(engine.minorMode).toBeNull();
+    expect(host.activeJumpLabels.length).toBe(0);
+    expect(host.selections[0].anchor).toBe(gammaTarget.start);
+
+    // Select mode gw extends selection
+    await keys('v', 'g', 'w');
+    const epsTarget = host.activeJumpLabels.find((t) => host.doc.slice(t.start, t.end) === 'epsilon')!;
+    await keys(epsTarget.label[0], epsTarget.label[1]);
+    expect(host.getPrimarySelectedText()).toBe('gamma\ndelta e');
+  });
+
+  it('uses visual wrapped line movement for j/k and logical line movement for gj/gk', async () => {
+    const { host, keys } = createTestHarness('0123456789abcdefghij\nsecond line');
+    // Simulate soft wrap at column 10
+    host.visualMoveHandler = (ranges, _p, delta) =>
+      ranges.map((r) => Math.max(0, Math.min(20, r.anchor + delta * 10)));
+
+    await keys('j');
+    expect(host.selections[0].anchor).toBe(10); // moved to wrapped visual line on logical line 0
+    await keys('k');
+    expect(host.selections[0].anchor).toBe(0); // moved back up visually
+
+    // gj/gk always use logical lines
+    await keys('g', 'j');
+    expect(host.doc.positionAt(host.selections[0].anchor).line).toBe(1);
+    await keys('g', 'k');
+    expect(host.doc.positionAt(host.selections[0].anchor).line).toBe(0);
+  });
+
+  it('ensures selections forward with Alt-: (A-:)', async () => {
+    const { host, keys } = createTestHarness('hello world');
+    await keys('w', 'A-;'); // backward selection
+    expect(host.selections[0].head).toBeLessThan(host.selections[0].anchor);
+    await keys('A-:');
+    expect(host.selections[0].head).toBeGreaterThan(host.selections[0].anchor);
+  });
 });

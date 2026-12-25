@@ -181,4 +181,57 @@ j = { k = "normal_mode" }
     await hMulti.keys('%', 's', 'y', 'p');
     expect(hMulti.host.doc.text).toBe('aaaaaa bbbbbb');
   });
+
+  it('supports Space G DAP debug minor mode and Git hunk actions', async () => {
+    const { host, engine, keys } = createTestHarness('const x = 1;\nconst y = 2;');
+    await keys(' ', 'G');
+    expect(engine.minorMode).toBe('debug');
+    await keys('b');
+    await keys(' ', 'G', 'c');
+    await keys(' ', 'G', 's');
+    await keys(' ', 'G', 'n');
+    await keys(' ', 'G', 'o');
+    await keys(' ', 'G', 'q');
+    await keys(' ', 'G', 'v');
+
+    await keys(' ', 'H', 's');
+    await keys(' ', 'H', 'r');
+    await keys(' ', 'H', 'p');
+    await keys(']', 'h');
+
+    expect(host.executedHostCommands.map((c) => c.command)).toEqual([
+      'dap_toggle_breakpoint',
+      'dap_continue',
+      'dap_step_in',
+      'dap_step_over',
+      'dap_step_out',
+      'dap_stop',
+      'dap_variables',
+      'git_stage_hunk',
+      'git_revert_hunk',
+      'git_diff_hunk',
+      'git_diff_hunk',
+    ]);
+  });
+
+  it('supports :yank-diagnostic, :clipboard-yank-join, and cancellable :pipe/:sh', async () => {
+    const { host, engine, keys } = createTestHarness('alpha beta\ngamma delta');
+    host.diagnosticsByLine.set(0, ['[ts] Cannot find name alpha']);
+
+    await engine.executeCommandLine('yank-diagnostic');
+    expect(host.clipboard).toBe('[ts] Cannot find name alpha');
+
+    // Multi-selection :clipboard-yank-join
+    await keys('%');
+    host.promptQueue.push('\\w+');
+    await keys('s');
+    await engine.executeCommandLine('clipboard-yank-join ,');
+    expect(host.clipboard).toBe('alpha,beta,gamma,delta');
+
+    // Cancellable :pipe leaves document unchanged
+    host.shellHandler = () => ({ stdout: 'IGNORED', stderr: '', exitCode: 130, cancelled: true });
+    await engine.executeCommandLine('pipe tr a-z A-Z');
+    expect(host.doc.text).toBe('alpha beta\ngamma delta');
+    expect(engine.getStatus().message).toContain('cancelled');
+  });
 });

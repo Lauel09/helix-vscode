@@ -2,6 +2,32 @@
 
 All notable changes to **Helix Editor for VS Code** (`lauel09.helix`) are documented in this file.
 
+## [1.1.0] - 2026-12-26
+
+### Added
+- **Helix Core Parity:**
+  - `gw` (`goto_word`) two-character viewport jump labels in Normal and Select modes.
+  - True soft-wrapped visual line motions (`j`/`k` move by wrapped visual lines when word wrap is enabled; `gj`/`gk` move by logical lines).
+  - Wired `Alt-:` (`alt+shift+;`) for `ensure_selections_forward`.
+  - Per-document branching & time-based undo history (`Alt-u`/`Alt-U`, `:earlier <time>`, `:later <time>`).
+  - Full `config.toml` (`[editor.cursor-shape]`, `[editor.soft-wrap]`, `[editor.whitespace]`, `[editor.indent-guides]`, `[editor.inline-diagnostics]`, `[editor.statusline]`) and `languages.toml` per-language overrides.
+  - `Space G` interactive DAP Debug minor mode (`b`, `c`, `s`, `n`, `o`, `q`, `v`, `r`, `g`).
+  - Git hunk actions (`Space H`, `]h`/`[h`/`]s`/`[s`/`]r`/`[r`, `:git-stage-hunk`, `:git-revert-hunk`, `:git-diff-hunk`).
+  - Additional typable commands: `:yank-diagnostic`, `:clipboard-yank-join`, `:open` workspace globbing, and cancellable async streaming for `:pipe`/`:sh`.
+  - Insert-mode & dot-repeat polish: `[editor.auto-pairs]` close-char skip & backspace pair deletion, `Ctrl-r <reg>` live register preview, and multi-cursor `.` repeat for complex insert sessions.
+- **Tree-sitter & Language Support:**
+  - Expanded WASM grammar registry with Nix, SQL, Markdown, and Dockerfile (40 languages total) alongside verified incremental `tree.edit()` parsing.
+  - HTML/JSX tag matching in `mm`, `mim`, `mam`, `ms`, `mr`, and `md`.
+  - Extra AST motions: `]A`/`[A` parameter swapping and `]e`/`[e` entry/property navigation.
+- **VS Code UI & Editor Surfaces:**
+  - Learning hints UX polish: fixed non-clickable dismiss copy, `Alt+Shift+H` quick-dismiss keybinding, persistent mastered-tip tracking (`Helix: Don't Show Current Tip Again` / `Reset Mastered Tips`), and `helix.learningHints.position` / `size` settings.
+  - Optional native Helix-style compact bottom-right corner minor-mode overlay (`helix.whichKeyStyle: "overlay"`).
+  - Additional editor surface bindings for Jupyter Notebooks and Explorer/Tree lists (`j`/`k`/`gg`/`G`/`/`/`h`/`l`).
+- **Release, Testing & Tooling:**
+  - GitHub Actions CI/CD workflows ([ci.yml](.github/workflows/ci.yml) & [release.yml](.github/workflows/release.yml)).
+  - `@vscode/test-electron` Extension Host integration test suite (`npm run test:integration`).
+  - 100k-line multi-cursor & Tree-sitter performance benchmark (`npm run bench`).
+
 ## [1.0.12] - 2026-12-20
 
 ### Fixed

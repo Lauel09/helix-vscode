@@ -41,6 +41,8 @@ export function resolveSurroundPair(ch: string): [string, string] {
     case '<':
     case '>':
       return ['<', '>'];
+    case 't':
+      return ['<>', '</>'];
     default:
       return [ch, ch];
   }
@@ -49,13 +51,81 @@ export function resolveSurroundPair(ch: string): [string, string] {
 export interface SurroundMatch {
   openOffset: number;
   closeOffset: number;
+  openLength: number;
+  closeLength: number;
   openChar: string;
   closeChar: string;
 }
 
+interface HtmlTagToken {
+  kind: 'open' | 'close';
+  name: string;
+  start: number;
+  end: number;
+}
+
+const HTML_TAG_RE = /<(\/?)([A-Za-z][A-Za-z0-9._:-]*)?(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?\s*(\/?)>/g;
+
+function scanHtmlTagPairs(text: string): SurroundMatch[] {
+  const stack: HtmlTagToken[] = [];
+  const pairs: SurroundMatch[] = [];
+  HTML_TAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = HTML_TAG_RE.exec(text)) !== null) {
+    const isClose = m[1] === '/';
+    const name = m[2] ?? '';
+    const isSelfClosing = m[3] === '/';
+    const start = m.index;
+    const end = m.index + m[0].length;
+    if (isSelfClosing) continue;
+    // Skip comparison operators like `a < b > c` that aren't valid tags/fragments
+    if (!name && m[0] !== '<>' && m[0] !== '</>') continue;
+
+    if (!isClose) {
+      stack.push({ kind: 'open', name, start, end });
+    } else {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === name) {
+          const open = stack[i];
+          stack.splice(i, 1);
+          pairs.push({
+            openOffset: open.start,
+            closeOffset: start,
+            openLength: open.end - open.start,
+            closeLength: end - start,
+            openChar: text.slice(open.start, open.end),
+            closeChar: text.slice(start, end),
+          });
+          break;
+        }
+      }
+    }
+  }
+  return pairs;
+}
+
+export function findEnclosingHtmlTag(
+  doc: TextDocumentModel,
+  from: number,
+  to: number,
+  count = 1,
+): SurroundMatch | null {
+  const pairs = scanHtmlTagPairs(doc.text);
+  const enclosing = pairs.filter(
+    (p) => p.openOffset <= from && p.closeOffset + p.closeLength >= Math.max(from, to),
+  );
+  if (enclosing.length < count) return null;
+  enclosing.sort(
+    (a, b) =>
+      a.closeOffset + a.closeLength - a.openOffset - (b.closeOffset + b.closeLength - b.openOffset),
+  );
+  return enclosing[count - 1] ?? null;
+}
+
 /**
  * Find the nth enclosing pair around `range` (1-based `count`).
- * If `pairChar === 'm'`, finds the closest enclosing pair among all standard pairs!
+ * If `pairChar === 'm'`, finds the closest enclosing pair (including HTML/JSX tags!).
+ * If `pairChar === 't'`, finds the nth enclosing HTML/JSX tag.
  */
 export function findEnclosingPair(
   doc: TextDocumentModel,
@@ -64,6 +134,9 @@ export function findEnclosingPair(
   pairChar: string,
   count = 1,
 ): SurroundMatch | null {
+  if (pairChar === 't') {
+    return findEnclosingHtmlTag(doc, from, to, count);
+  }
   if (pairChar === 'm') {
     return findClosestEnclosingPair(doc, from, to, count);
   }
@@ -106,7 +179,14 @@ function findSpecificEnclosingPair(
         const o = positions[i];
         const c = positions[i + 1];
         if (o <= from && c >= Math.max(from, to - 1)) {
-          enclosing.push({ openOffset: o, closeOffset: c, openChar: open, closeChar: close });
+          enclosing.push({
+            openOffset: o,
+            closeOffset: c,
+            openLength: open.length,
+            closeLength: close.length,
+            openChar: open,
+            closeChar: close,
+          });
         }
       }
       if (enclosing.length >= count) {
@@ -127,13 +207,27 @@ function findSpecificEnclosingPair(
     // Cursor is sitting directly on opening bracket — find its match
     const matchClose = findMatchingForward(text, from, open, close);
     if (matchClose !== -1 && count === 1) {
-      return { openOffset: from, closeOffset: matchClose, openChar: open, closeChar: close };
+      return {
+        openOffset: from,
+        closeOffset: matchClose,
+        openLength: open.length,
+        closeLength: close.length,
+        openChar: open,
+        closeChar: close,
+      };
     }
     searchFrom = from - 1;
   } else if (from < text.length && text[from] === close && to <= from + 1) {
     const matchOpen = findMatchingBackward(text, from, open, close);
     if (matchOpen !== -1 && count === 1) {
-      return { openOffset: matchOpen, closeOffset: from, openChar: open, closeChar: close };
+      return {
+        openOffset: matchOpen,
+        closeOffset: from,
+        openLength: open.length,
+        closeLength: close.length,
+        openChar: open,
+        closeChar: close,
+      };
     }
     searchTo = from + 1;
   }
@@ -152,7 +246,14 @@ function findSpecificEnclosingPair(
           remaining--;
           if (remaining === 0) {
             openOffset = i;
-            return { openOffset, closeOffset: closePos, openChar: open, closeChar: close };
+            return {
+              openOffset,
+              closeOffset: closePos,
+              openLength: open.length,
+              closeLength: close.length,
+              openChar: open,
+              closeChar: close,
+            };
           }
         }
       } else {
@@ -178,9 +279,18 @@ function findClosestEnclosingPair(
       else break;
     }
   }
+  // Include HTML/JSX tag pairs as candidates for `mim`/`mam`/`mdm`/`mrm`
+  for (let lvl = 1; lvl <= count; lvl++) {
+    const tag = findEnclosingHtmlTag(doc, from, to, lvl);
+    if (tag) candidates.push(tag);
+    else break;
+  }
   if (candidates.length === 0) return null;
   // Sort innermost to outermost (smallest span first)
-  candidates.sort((a, b) => (a.closeOffset - a.openOffset) - (b.closeOffset - b.openOffset));
+  candidates.sort(
+    (a, b) =>
+      a.closeOffset + a.closeLength - a.openOffset - (b.closeOffset + b.closeLength - b.openOffset),
+  );
   return candidates[Math.min(count - 1, candidates.length - 1)] ?? null;
 }
 
@@ -218,9 +328,20 @@ export function matchBrackets(
   extend: boolean,
 ): SelectionSet {
   const text = doc.text;
+  const htmlPairs = scanHtmlTagPairs(text);
   return selections.map((r) => {
     const cursor = rangeCursor(r, doc);
     const ch = doc.charAt(cursor);
+
+    // Check HTML/JSX opening or closing tag under cursor first
+    for (const tag of htmlPairs) {
+      if (cursor >= tag.openOffset && cursor < tag.openOffset + tag.openLength) {
+        return putCursor(r, tag.closeOffset, extend, doc);
+      }
+      if (cursor >= tag.closeOffset && cursor < tag.closeOffset + tag.closeLength) {
+        return putCursor(r, tag.openOffset, extend, doc);
+      }
+    }
 
     for (const [open, close] of BRACKET_PAIRS) {
       if (ch === open) {
@@ -302,8 +423,8 @@ export function surroundDelete(
 
   for (const m of matches) {
     if (!m) continue;
-    editMap.set(m.openOffset, { start: m.openOffset, end: m.openOffset + 1, newText: '' });
-    editMap.set(m.closeOffset, { start: m.closeOffset, end: m.closeOffset + 1, newText: '' });
+    editMap.set(m.openOffset, { start: m.openOffset, end: m.openOffset + m.openLength, newText: '' });
+    editMap.set(m.closeOffset, { start: m.closeOffset, end: m.closeOffset + m.closeLength, newText: '' });
   }
 
   const edits = [...editMap.values()].sort((a, b) => a.start - b.start);
@@ -345,8 +466,8 @@ export function surroundReplace(
   for (const r of selections.ranges) {
     const m = findEnclosingPair(doc, rangeFrom(r), rangeTo(r), fromChar, count);
     if (!m) continue;
-    editMap.set(m.openOffset, { start: m.openOffset, end: m.openOffset + 1, newText: newOpen });
-    editMap.set(m.closeOffset, { start: m.closeOffset, end: m.closeOffset + 1, newText: newClose });
+    editMap.set(m.openOffset, { start: m.openOffset, end: m.openOffset + m.openLength, newText: newOpen });
+    editMap.set(m.closeOffset, { start: m.closeOffset, end: m.closeOffset + m.closeLength, newText: newClose });
   }
 
   const edits = [...editMap.values()].sort((a, b) => a.start - b.start);

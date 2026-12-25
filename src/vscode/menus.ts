@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { buildHelixCommandCatalog, HelixCommandCatalogEntry } from '../core/catalog';
 import { HelixEngine } from '../core/engine';
 import {
+  DEBUG_MAP,
+  GIT_HUNK_MAP,
   GOTO_MAP,
   MATCH_MAP,
   SPACE_MAP,
@@ -34,6 +36,8 @@ const MENU_TITLES: Partial<Record<Exclude<MinorMode, null>, string>> = {
   textobject_inner: 'Inside Textobject (mi)',
   textobject_around: 'Around Textobject (ma)',
   register: 'Select Register (")',
+  debug: 'Debug (Space G)',
+  git_hunk: 'Git Hunk (Space H)',
 };
 
 const MINOR_MENU_ITEMS_CACHE = new Map<MinorMode, MinorMenuItem[]>();
@@ -80,6 +84,12 @@ function buildItemsForMinorMode(minor: MinorMode): MinorMenuItem[] {
       break;
     case 'unimpaired_prev':
       items = fromMap(UNIMPAIRED_PREV_MAP);
+      break;
+    case 'debug':
+      items = fromMap(DEBUG_MAP);
+      break;
+    case 'git_hunk':
+      items = fromMap(GIT_HUNK_MAP);
       break;
     case 'textobject_inner':
     case 'textobject_around':
@@ -133,18 +143,21 @@ export class HelixMenuController implements vscode.Disposable {
   private activeSuppressCancel: (() => void) | undefined;
   private activeMinorMode: MinorMode = null;
   private openTimer: NodeJS.Timeout | undefined;
+  private overlayDec: vscode.TextEditorDecorationType | undefined;
+  private overlayEditor: vscode.TextEditor | undefined;
 
   syncForMinorMode(
     minor: MinorMode,
     options: {
       enabled: boolean;
       delayMs: number;
+      style?: 'quickpick' | 'overlay';
       onKey: (key: string) => void;
       onCancel: () => void;
     },
   ): void {
     // If minor mode hasn't changed and menu is already open/scheduled, keep it
-    if (minor === this.activeMinorMode && (this.activePicker || this.openTimer)) {
+    if (minor === this.activeMinorMode && (this.activePicker || this.openTimer || this.overlayEditor)) {
       return;
     }
 
@@ -161,6 +174,12 @@ export class HelixMenuController implements vscode.Disposable {
     const show = () => {
       this.openTimer = undefined;
       if (this.activeMinorMode !== minor) return;
+
+      // Native Helix-style compact bottom-right corner overlay (optional alternative to QuickPick)
+      if (options.style === 'overlay' && vscode.window.activeTextEditor) {
+        this.renderCornerOverlay(vscode.window.activeTextEditor, MENU_TITLES[minor] ?? '', items);
+        return;
+      }
 
       const qp = vscode.window.createQuickPick<MinorMenuItem>();
       qp.title = MENU_TITLES[minor];
@@ -221,11 +240,73 @@ export class HelixMenuController implements vscode.Disposable {
     }
   }
 
+  private renderCornerOverlay(
+    editor: vscode.TextEditor,
+    title: string,
+    items: MinorMenuItem[],
+  ): void {
+    if (!this.overlayDec) {
+      this.overlayDec = vscode.window.createTextEditorDecorationType({
+        isWholeLine: true,
+        before: { color: new vscode.ThemeColor('textLink.foreground') },
+        after: { color: new vscode.ThemeColor('editorWidget.foreground') },
+      });
+    }
+    const visible = editor.visibleRanges[0];
+    const line = visible
+      ? Math.max(0, Math.min(editor.document.lineCount - 1, visible.end.line - 1))
+      : 0;
+    const grid = items
+      .slice(0, 18)
+      .map((it) => `${it.label.trim().padEnd(3, ' ')} ${(it.description ?? '').slice(0, 22)}`)
+      .join('   ·   ');
+
+    const width = 'clamp(320px, 34vw, 560px)';
+    const left = `max(24px, calc(100vw - 160px - ${width}))`;
+    const baseCss =
+      `none; position: absolute; left: ${left}; width: ${width}; box-sizing: border-box; ` +
+      'font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; ' +
+      'background: color-mix(in srgb, var(--vscode-editorWidget-background, #252526) 90%, transparent); ' +
+      'border: 1px solid color-mix(in srgb, var(--vscode-editorWidget-border, #888) 55%, transparent); ' +
+      'backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); pointer-events: none; z-index: 60;';
+
+    const headerCss =
+      `${baseCss} top: -72px; height: 26px; padding: 0 12px; display: flex; align-items: center; ` +
+      'font-size: 12px; font-weight: 700; border-bottom: none; border-radius: 6px 6px 0 0;';
+    const bodyCss =
+      `${baseCss} top: -46px; height: auto; padding: 6px 12px 8px 12px; display: block; ` +
+      'font-size: 11.5px; line-height: 1.5; white-space: normal; border-top: none; ' +
+      'border-radius: 0 0 6px 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.32);';
+
+    this.overlayEditor = editor;
+    editor.setDecorations(this.overlayDec, [
+      {
+        range: new vscode.Range(line, 0, line, 0),
+        renderOptions: {
+          before: { contentText: `⌘  ${title}  (Esc to cancel)`, textDecoration: headerCss },
+          after: { contentText: grid, textDecoration: bodyCss },
+        },
+      },
+    ]);
+  }
+
+  private clearOverlay(): void {
+    if (this.overlayEditor && this.overlayDec) {
+      try {
+        this.overlayEditor.setDecorations(this.overlayDec, []);
+      } catch {
+        // ignore disposed editor
+      }
+    }
+    this.overlayEditor = undefined;
+  }
+
   closeCurrent(suppressCancel = true): void {
     if (this.openTimer) {
       clearTimeout(this.openTimer);
       this.openTimer = undefined;
     }
+    this.clearOverlay();
     if (this.activePicker) {
       const qp = this.activePicker;
       const suppress = this.activeSuppressCancel;
@@ -241,6 +322,8 @@ export class HelixMenuController implements vscode.Disposable {
 
   dispose(): void {
     this.closeCurrent(true);
+    this.overlayDec?.dispose();
+    this.overlayDec = undefined;
   }
 }
 

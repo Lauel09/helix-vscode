@@ -70,16 +70,16 @@ export function selectTextObject(
       return fallback ?? r;
     }
 
-    // 4. Surround pair / delimiter (`m` = closest pair, brackets, quotes, etc.)
+    // 4. Surround pair / delimiter (`m` = closest pair/tag, brackets, quotes, etc.)
     const match = findEnclosingPair(doc, from, to, objectChar, count);
     if (!match) return r;
 
     if (inner) {
-      const start = match.openOffset + 1;
+      const start = match.openOffset + match.openLength;
       const end = match.closeOffset;
       return { anchor: start, head: Math.max(start, end) };
     } else {
-      return { anchor: match.openOffset, head: match.closeOffset + 1 };
+      return { anchor: match.openOffset, head: match.closeOffset + match.closeLength };
     }
   }, doc);
 }

@@ -177,6 +177,7 @@ export const GOTO_MAP: Record<string, { command: string; label: string }> = {
   j: { command: 'move_line_down', label: 'Move down' },
   '.': { command: 'goto_last_modification', label: 'Last edit location' },
   '|': { command: 'goto_column', label: 'Goto column <n>' },
+  w: { command: 'goto_word', label: 'Jump to 2-char word label' },
 };
 
 export const MATCH_MAP: Record<string, { command: string; label: string }> = {
@@ -202,7 +203,8 @@ export const SPACE_MAP: Record<string, { command: string; label: string }> = {
   g: { command: 'changed_file_picker', label: 'Open changed file picker' },
   a: { command: 'code_action', label: 'Perform code action' },
   '\'': { command: 'last_picker', label: 'Open last picker' },
-  G: { command: 'debug_view', label: 'Debug (Run & Debug view)' },
+  G: { command: 'debug_mode', label: 'Debug (DAP)' },
+  H: { command: 'git_hunk_mode', label: 'Git hunk actions' },
   w: { command: 'window_mode', label: 'Window' },
   y: { command: 'yank_to_clipboard', label: 'Yank selections to clipboard' },
   Y: { command: 'yank_main_selection_to_clipboard', label: 'Yank main selection to clipboard' },
@@ -285,9 +287,14 @@ export const UNIMPAIRED_NEXT_MAP: Record<string, { command: string; label: strin
   D: { command: 'goto_last_diag', label: 'Last diagnostic' },
   g: { command: 'goto_next_change', label: 'Next git change' },
   G: { command: 'goto_last_change', label: 'Last git change' },
+  h: { command: 'git_diff_hunk', label: 'Inline git diff preview' },
+  s: { command: 'git_stage_hunk', label: 'Stage git hunk' },
+  r: { command: 'git_revert_hunk', label: 'Revert/reset git hunk' },
   f: { command: 'goto_next_function', label: 'Next function' },
   t: { command: 'goto_next_class', label: 'Next class/type' },
   a: { command: 'goto_next_parameter', label: 'Next parameter' },
+  A: { command: 'swap_next_parameter', label: 'Swap with next parameter' },
+  e: { command: 'goto_next_entry', label: 'Next entry/property' },
   c: { command: 'goto_next_comment', label: 'Next comment' },
   T: { command: 'goto_next_test', label: 'Next test' },
   p: { command: 'goto_next_paragraph', label: 'Next paragraph' },
@@ -299,13 +306,39 @@ export const UNIMPAIRED_PREV_MAP: Record<string, { command: string; label: strin
   D: { command: 'goto_first_diag', label: 'First diagnostic' },
   g: { command: 'goto_prev_change', label: 'Previous git change' },
   G: { command: 'goto_first_change', label: 'First git change' },
+  h: { command: 'git_diff_hunk', label: 'Inline git diff preview' },
+  s: { command: 'git_stage_hunk', label: 'Stage git hunk' },
+  r: { command: 'git_revert_hunk', label: 'Revert/reset git hunk' },
   f: { command: 'goto_prev_function', label: 'Previous function' },
   t: { command: 'goto_prev_class', label: 'Previous class/type' },
   a: { command: 'goto_prev_parameter', label: 'Previous parameter' },
+  A: { command: 'swap_prev_parameter', label: 'Swap with previous parameter' },
+  e: { command: 'goto_prev_entry', label: 'Previous entry/property' },
   c: { command: 'goto_prev_comment', label: 'Previous comment' },
   T: { command: 'goto_prev_test', label: 'Previous test' },
   p: { command: 'goto_prev_paragraph', label: 'Previous paragraph' },
   ' ': { command: 'add_newline_above', label: 'Add blank line above' },
+};
+
+export const DEBUG_MAP: Record<string, { command: string; label: string }> = {
+  b: { command: 'dap_toggle_breakpoint', label: 'Toggle breakpoint' },
+  c: { command: 'dap_continue', label: 'Continue / Start' },
+  s: { command: 'dap_step_in', label: 'Step in' },
+  n: { command: 'dap_step_over', label: 'Step over' },
+  o: { command: 'dap_step_out', label: 'Step out' },
+  q: { command: 'dap_stop', label: 'Stop debugging' },
+  v: { command: 'dap_variables', label: 'Variables view' },
+  r: { command: 'dap_restart', label: 'Restart session' },
+  g: { command: 'debug_view', label: 'Open Run & Debug view' },
+};
+
+export const GIT_HUNK_MAP: Record<string, { command: string; label: string }> = {
+  s: { command: 'git_stage_hunk', label: 'Stage hunk' },
+  r: { command: 'git_revert_hunk', label: 'Revert/reset hunk' },
+  p: { command: 'git_diff_hunk', label: 'Inline diff preview' },
+  n: { command: 'goto_next_change', label: 'Next git change' },
+  N: { command: 'goto_prev_change', label: 'Previous git change' },
+  g: { command: 'changed_file_picker', label: 'Changed files (SCM)' },
 };
 
 export function getHintsForMinorMode(minor: MinorMode): KeyHint[] {
@@ -332,6 +365,10 @@ export function getHintsForMinorMode(minor: MinorMode): KeyHint[] {
       return fromMap(UNIMPAIRED_NEXT_MAP);
     case 'unimpaired_prev':
       return fromMap(UNIMPAIRED_PREV_MAP);
+    case 'debug':
+      return fromMap(DEBUG_MAP);
+    case 'git_hunk':
+      return fromMap(GIT_HUNK_MAP);
     case 'textobject_inner':
     case 'textobject_around':
       return [

@@ -87,4 +87,36 @@ describe('Search, Regex Selections, Surround & Textobjects', () => {
     await keys('m', 'a', 'a');
     expect(host.getPrimarySelectedText()).toBe('second, ');
   });
+
+  it('supports HTML/JSX tag matching in mm, mim, mam, ms, mr, md', async () => {
+    const { host, engine, keys } = createTestHarness('<div className="box">hello</div>');
+
+    // mm from opening tag jumps to closing tag and back
+    await keys('m', 'm');
+    expect(host.selections[0].anchor).toBe(26); // '<' of </div>
+    await keys('m', 'm');
+    expect(host.selections[0].anchor).toBe(0); // '<' of <div ...>
+
+    // Place cursor inside "hello" (offset 22)
+    engine.syncSelectionsFromHost([{ anchor: 22, head: 23 }], 0);
+    await keys('m', 'i', 'm');
+    expect(host.getPrimarySelectedText()).toBe('hello');
+
+    await keys('m', 'a', 'm');
+    expect(host.getPrimarySelectedText()).toBe('<div className="box">hello</div>');
+
+    // mr t ( replaces tag with parens
+    engine.syncSelectionsFromHost([{ anchor: 22, head: 23 }], 0);
+    await keys('m', 'r', 't', '(');
+    expect(host.doc.text).toBe('(hello)');
+
+    // ms t wraps selection in JSX fragment <>...</>
+    await keys('%', 'm', 's', 't');
+    expect(host.doc.text).toBe('<>(hello)</>');
+
+    // md t removes enclosing tag
+    engine.syncSelectionsFromHost([{ anchor: 4, head: 5 }], 0);
+    await keys('m', 'd', 't');
+    expect(host.doc.text).toBe('(hello)');
+  });
 });

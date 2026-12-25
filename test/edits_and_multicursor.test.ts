@@ -174,4 +174,58 @@ describe('Helix Editing & Multi-Cursor Operations', () => {
     await keys('f', 'b', ';', '.');
     expect(host.doc.text).toBe('fXXoo bXXar baz');
   });
+
+  it('supports insert-mode auto-pairs close-char skip and backspace pair deletion', async () => {
+    const { host, engine, keys } = createTestHarness('()');
+    await keys('a'); // caret between '(' and ')' (offset 1)
+    expect(host.selections[0]).toEqual({ anchor: 1, head: 1 });
+
+    // Typing ')' skips over existing ')' instead of duplicating
+    const handledSkip = await engine.handleKey(')');
+    expect(handledSkip).toBe(true);
+    expect(host.doc.text).toBe('()');
+    expect(host.selections[0]).toEqual({ anchor: 2, head: 2 });
+
+    // Move caret back between '(' and ')' and press Backspace -> deletes both chars
+    engine.syncSelectionsFromHost([{ anchor: 1, head: 1 }], 0);
+    const handledBs = await engine.handleKey('Backspace');
+    expect(handledBs).toBe(true);
+    expect(host.doc.text).toBe('');
+  });
+
+  it('supports Ctrl-r <reg> live register preview and insertion in Insert mode', async () => {
+    const { host, engine, keys } = createTestHarness('hello world');
+    await keys('v', 'e', '"', 'a', 'y'); // yank "hello" into register "a"
+    await keys('g', 'l', 'a'); // append at end of line
+    await keys('C-r');
+    expect(engine.minorMode).toBe('insert_register');
+    const hints = engine.getStatus().hints;
+    expect(hints.some((h) => h.key === 'a' && h.label.includes('hello'))).toBe(true);
+
+    await keys('a');
+    expect(engine.minorMode).toBeNull();
+    expect(engine.mode).toBe('insert');
+    expect(host.doc.text).toBe('hello worldhello');
+  });
+
+  it('repeats complex insert sessions (with backspaces) across multiple cursors with `.`', async () => {
+    const { host, engine, keys } = createTestHarness('cat dog fox');
+    await keys('a');
+    // Simulate typing "XY", backspacing 1, typing "!" -> net insert "X!"
+    host.applyEdits([{ start: 1, end: 1, newText: 'XY' }]);
+    engine.recordInsertChange(0, 'XY');
+    host.applyEdits([{ start: 2, end: 3, newText: '' }]);
+    engine.recordInsertChange(1, '');
+    host.applyEdits([{ start: 2, end: 2, newText: '!' }]);
+    engine.recordInsertChange(0, '!');
+    engine.syncSelectionsFromHost([{ anchor: 3, head: 3 }], 0);
+    await keys('Escape');
+    expect(host.doc.text).toBe('cX!at dog fox');
+
+    // Now select both 'dog' and 'fox' with multi-cursor and press '.'
+    await keys('%');
+    host.promptQueue.push('dog|fox');
+    await keys('s', ';', '.');
+    expect(host.doc.text).toBe('cX!at dogX! foxX!');
+  });
 });

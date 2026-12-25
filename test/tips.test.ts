@@ -97,4 +97,34 @@ describe('Helix learning tips catalog & rotator', () => {
     expect(sidebarOpen.left).toContain(sidebarOpen.width);
     expect(splitView.left).toContain('/ 2');
   });
+
+  it('tracks mastered tips, fixes non-clickable dismiss wording, and supports custom position/size', () => {
+    // No tip should instruct clicking the pointer-events:none card to dismiss
+    for (const tip of HELIX_TIPS) {
+      expect(tip.text.toLowerCase()).not.toContain('click this hint to dismiss');
+    }
+
+    const sample = HELIX_TIPS.slice(0, 3);
+    const rotator = new HelixTipRotator(sample, () => 0.1);
+    rotator.markMastered(sample[0].id);
+    const seen = new Set([rotator.next()!.id, rotator.next()!.id, rotator.next()!.id]);
+    expect(seen.has(sample[0].id)).toBe(false);
+    expect(rotator.getMasteredIds()).toEqual([sample[0].id]);
+
+    rotator.markMastered(sample[1].id);
+    rotator.markMastered(sample[2].id);
+    expect(rotator.next()).toBeUndefined();
+
+    rotator.resetMastered();
+    expect(rotator.next()).toBeDefined();
+
+    // Custom position & size
+    const topLeftCompact = buildTipCardLayout(true, 1, false, { position: 'top-left', size: 'compact' });
+    expect(topLeftCompact.left).toBe('24px');
+    expect(topLeftCompact.width).toContain('230px');
+
+    const bottomRightWide = buildTipCardLayout(true, 1, false, { position: 'bottom-right', size: 'wide' });
+    expect(bottomRightWide.headerCss).toContain('calc(100vh');
+    expect(bottomRightWide.width).toContain('580px');
+  });
 });

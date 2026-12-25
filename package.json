@@ -2,7 +2,7 @@
   "name": "helix",
   "displayName": "Helix Editor for VS Code",
   "description": "Complete, faithful Helix modal editor engine for VS Code — selection-first multi-cursor editing, all minor modes, registers, macros, surround, Tree-sitter AST motions & textobjects, shell piping, typable commands, and config.toml support.",
-  "version": "1.0.12",
+  "version": "1.1.0",
   "publisher": "lauel09",
   "author": "Siddharth Upadhyay",
   "license": "MIT",
@@ -191,6 +191,18 @@
         "title": "Helix: Show Next Tip"
       },
       {
+        "command": "helix.dismissLearningHint",
+        "title": "Helix: Dismiss Learning Hint"
+      },
+      {
+        "command": "helix.masterCurrentTip",
+        "title": "Helix: Don't Show Current Tip Again"
+      },
+      {
+        "command": "helix.resetMasteredTips",
+        "title": "Helix: Reset Mastered Tips"
+      },
+      {
         "command": "helix.toggleLearningHints",
         "title": "Helix: Toggle Learning Hints"
       },
@@ -224,6 +236,86 @@
         "key": "cmd+shift+e",
         "command": "helix.openExplorer",
         "when": "!helix.disabled"
+      },
+      {
+        "key": "alt+shift+h",
+        "command": "helix.dismissLearningHint",
+        "when": "!helix.disabled"
+      },
+      {
+        "key": "j",
+        "command": "list.focusDown",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "k",
+        "command": "list.focusUp",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "g g",
+        "command": "list.focusFirst",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "shift+g",
+        "command": "list.focusLast",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "/",
+        "command": "list.find",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "h",
+        "command": "list.collapse",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "l",
+        "command": "list.expand",
+        "when": "listFocus && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "j",
+        "command": "notebook.focusNextEditor",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "k",
+        "command": "notebook.focusPreviousEditor",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "g g",
+        "command": "notebook.focusTop",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "shift+g",
+        "command": "notebook.focusBottom",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "o",
+        "command": "notebook.cell.insertCodeCellBelow",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "shift+o",
+        "command": "notebook.cell.insertCodeCellAbove",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "d",
+        "command": "notebook.cell.delete",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
+      },
+      {
+        "key": "i",
+        "command": "notebook.cell.edit",
+        "when": "notebookEditorFocused && !inputFocus && !helix.disabled"
       },
       {
         "key": "escape",
@@ -502,10 +594,26 @@
         "when": "editorTextFocus && helix.activeModal"
       },
       {
+        "key": "ctrl+r",
+        "command": "helix.key",
+        "args": {
+          "key": "C-r"
+        },
+        "when": "editorTextFocus && helix.insertMode"
+      },
+      {
         "key": "alt+;",
         "command": "helix.key",
         "args": {
           "key": "A-;"
+        },
+        "when": "editorTextFocus && helix.activeModal"
+      },
+      {
+        "key": "alt+shift+;",
+        "command": "helix.key",
+        "args": {
+          "key": "A-:"
         },
         "when": "editorTextFocus && helix.activeModal"
       },
@@ -969,10 +1077,39 @@
           "default": 0,
           "description": "Delay in milliseconds before showing the minor-mode key popup (0 = instant, matching native Helix)."
         },
+        "helix.whichKeyStyle": {
+          "type": "string",
+          "enum": [
+            "quickpick",
+            "overlay"
+          ],
+          "default": "quickpick",
+          "description": "Display style for minor-mode key hints: VS Code QuickPick or a native Helix-style compact bottom-right corner overlay."
+        },
         "helix.learningHints.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Show periodic, theme-native floating Helix learning cards in the top-right empty area of the editor that auto-hide after a comfortable reading duration."
+          "description": "Show periodic, theme-native floating Helix learning cards in the editor that auto-hide after a comfortable reading duration."
+        },
+        "helix.learningHints.position": {
+          "type": "string",
+          "enum": [
+            "top-right",
+            "top-left",
+            "bottom-right"
+          ],
+          "default": "top-right",
+          "description": "Corner placement of the floating Helix learning card."
+        },
+        "helix.learningHints.size": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "normal",
+            "wide"
+          ],
+          "default": "normal",
+          "description": "Width preset for the floating Helix learning card."
         },
         "helix.learningHints.intervalSeconds": {
           "type": "number",
@@ -1174,6 +1311,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:integration": "node test/integration/runTest.mjs",
+    "bench": "node -e \"require('esbuild').buildSync({entryPoints:['benchmarks/large_file_bench.ts'],bundle:true,platform:'node',external:['web-tree-sitter'],outfile:'dist/bench.cjs'})\" && node dist/bench.cjs",
     "pack": "npx @vscode/vsce package --no-dependencies"
   },
   "dependencies": {

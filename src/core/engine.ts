@@ -1,6 +1,7 @@
 import { parseCommandLine } from './commands';
-import { DEFAULT_CONFIG, mergeUserConfig } from './config';
+import { DEFAULT_CONFIG, mergeUserConfig, resolveLanguageConfig } from './config';
 import { TextDocumentModel } from './document';
+import { DocumentHistoryManager, parseTimeSpec } from './history';
 import {
   alignSelections,
   copySelectionOnLine,
@@ -22,8 +23,11 @@ import {
   yankSelections,
 } from './edits';
 import { Jumplist, makeJumpEntry } from './jumplist';
+import { computeWordJumpLabels } from './jump_labels';
 import {
+  DEBUG_MAP,
   getHintsForMinorMode,
+  GIT_HUNK_MAP,
   GOTO_MAP,
   KeyBindingTarget,
   KeymapNode,
@@ -83,6 +87,7 @@ import {
   HelixConfig,
   HelixRange,
   HostBridge,
+  JumpLabelTarget,
   MinorMode,
   StatusInfo,
   TextEdit,
@@ -94,6 +99,12 @@ interface LastMotion {
   char: string;
 }
 
+interface InsertOp {
+  kind: 'insert' | 'backspace';
+  text?: string;
+  count?: number;
+}
+
 interface LastRepeatable {
   kind: 'command' | 'insert_session';
   command?: string;
@@ -101,6 +112,7 @@ interface LastRepeatable {
   count?: number;
   insertPrefixCommand?: string;
   insertedText?: string;
+  insertOps?: InsertOp[];
 }
 
 export class HelixEngine {
@@ -110,16 +122,19 @@ export class HelixEngine {
   readonly registers = new RegisterStore();
   readonly jumplist = new Jumplist();
   readonly macros = new MacroManager();
+  readonly history = new DocumentHistoryManager();
   config: HelixConfig;
 
   private countDigits = '';
   private selectedRegister: string | null = null;
   private surroundReplaceFromChar: string | null = null;
+  private jumpLabelTargets: JumpLabelTarget[] = [];
+  private jumpLabelPrefix = '';
   private customChordNode: KeymapNode | null = null;
   private pendingKeys: string[] = [];
   private lastMotion: LastMotion | null = null;
   private lastRepeatable: LastRepeatable | null = null;
-  private activeInsertSession: { prefixCommand: string; text: string } | null = null;
+  private activeInsertSession: { prefixCommand: string; text: string; ops: InsertOp[] } | null = null;
   private lastSearchDirection: 'next' | 'prev' = 'next';
   private lastClipboardSyncText: string | null = null;
   private lastClipboardSyncValues: string[] | null = null;
@@ -153,9 +168,53 @@ export class HelixEngine {
 
   /** Record typed text during Insert mode for `.` (`repeat_last_insert`). */
   recordInsertedText(text: string): void {
-    if (this.mode === 'insert' && this.activeInsertSession) {
-      this.activeInsertSession.text += text;
+    this.recordInsertChange(0, text);
+  }
+
+  /** Record a full insert-mode change (deletions + insertions) for multi-cursor `.` repeat. */
+  recordInsertChange(deletedLength: number, insertedText: string): void {
+    if (this.mode !== 'insert' || !this.activeInsertSession) return;
+    if (deletedLength > 0) {
+      this.activeInsertSession.ops.push({ kind: 'backspace', count: deletedLength });
+      this.activeInsertSession.text = this.activeInsertSession.text.slice(
+        0,
+        Math.max(0, this.activeInsertSession.text.length - deletedLength),
+      );
     }
+    if (insertedText.length > 0) {
+      const last = this.activeInsertSession.ops[this.activeInsertSession.ops.length - 1];
+      if (last && last.kind === 'insert') {
+        last.text = (last.text ?? '') + insertedText;
+      } else {
+        this.activeInsertSession.ops.push({ kind: 'insert', text: insertedText });
+      }
+      this.activeInsertSession.text += insertedText;
+    }
+  }
+
+  private getInsertRegisterHints(): { key: string; label: string }[] {
+    const doc = this.syncDocument();
+    const candidateRegs = ['"', '+', '/', '%', '#', '.'];
+    for (const r of this.registers.listNamedRegisters()) {
+      if (!candidateRegs.includes(r)) candidateRegs.push(r);
+    }
+    const hints: { key: string; label: string }[] = [];
+    for (const reg of candidateRegs) {
+      const vals = this.registers.read(reg, {
+        uri: this.host.getUri(),
+        doc,
+        selections: this.selections,
+      });
+      const first = vals[0];
+      if (first !== undefined && first.length > 0) {
+        const preview = first.replace(/\r?\n/g, '↵').slice(0, 24);
+        hints.push({ key: reg, label: `"${preview}${first.length > 24 ? '…' : ''}"` });
+      }
+    }
+    if (hints.length === 0) {
+      hints.push({ key: '"', label: 'default register' }, { key: '+', label: 'clipboard' });
+    }
+    return hints;
   }
 
   getStatus(): StatusInfo {
@@ -170,7 +229,10 @@ export class HelixEngine {
       primarySelectionIndex: this.selections.primaryIndex,
       message: this.message,
       messageSeverity: this.messageSeverity,
-      hints: getHintsForMinorMode(this.minorMode),
+      hints:
+        this.minorMode === 'insert_register'
+          ? this.getInsertRegisterHints()
+          : getHintsForMinorMode(this.minorMode),
     };
   }
 
@@ -217,6 +279,11 @@ export class HelixEngine {
   }
 
   private clearPending(): void {
+    if (this.jumpLabelTargets.length > 0 || this.minorMode === 'goto_word') {
+      this.jumpLabelTargets = [];
+      this.jumpLabelPrefix = '';
+      this.host.clearJumpLabels?.();
+    }
     this.minorMode = null;
     this.countDigits = '';
     this.selectedRegister = null;
@@ -331,6 +398,7 @@ export class HelixEngine {
           kind: 'insert_session',
           insertPrefixCommand: this.activeInsertSession.prefixCommand,
           insertedText: this.activeInsertSession.text,
+          insertOps: [...this.activeInsertSession.ops],
         };
         this.activeInsertSession = null;
       }
@@ -343,6 +411,7 @@ export class HelixEngine {
         return pointRange(pos, doc);
       }, doc, true);
       this.commitSelections(next, false);
+      this.history.record(this.host.getUri(), doc.text, this.selections.ranges, this.selections.primaryIndex);
       this.emitState();
       return true;
     }
@@ -364,6 +433,100 @@ export class HelixEngine {
   }
 
   private async handleInsertKey(key: string): Promise<boolean> {
+    // Handle `Ctrl-r <reg>` live register insertion inside Insert mode
+    if (this.minorMode === 'insert_register') {
+      this.minorMode = null;
+      this.pendingKeys = [];
+      if (key.length === 1) {
+        const vals = await this.readRegister(key);
+        if (vals.length > 0) {
+          const doc = this.syncDocument();
+          const edits: TextEdit[] = [];
+          const nextRanges: HelixRange[] = [];
+          let shift = 0;
+          for (let i = 0; i < this.selections.ranges.length; i++) {
+            const r = this.selections.ranges[i];
+            const from = rangeFrom(r);
+            const to = rangeTo(r);
+            const text = vals[i] ?? vals[vals.length - 1] ?? '';
+            edits.push({ start: from, end: to, newText: text });
+            const pos = from + shift + text.length;
+            shift += text.length - (to - from);
+            nextRanges.push({ anchor: pos, head: pos });
+          }
+          await this.applyOutcome(
+            { edits, nextSelections: new SelectionSet(nextRanges, this.selections.primaryIndex) },
+            false,
+          );
+          this.recordInsertChange(0, vals[0] ?? '');
+          this.setMessage(`Inserted register "${key}"`);
+        } else {
+          this.setMessage(`Register "${key}" is empty`, 'warning');
+        }
+      }
+      this.emitState();
+      return true;
+    }
+
+    if (key === 'C-r') {
+      this.minorMode = 'insert_register';
+      this.pendingKeys = ['C-r'];
+      this.emitState();
+      return true;
+    }
+
+    // Auto-pairs: backspace pair deletion & close-char skip
+    const pairs = this.config.autoPairs;
+    if (pairs && Object.keys(pairs).length > 0) {
+      const doc = this.syncDocument();
+      const allCarets = this.selections.ranges.every((r) => r.anchor === r.head);
+
+      if (key === 'Backspace' && allCarets) {
+        const allInsidePair = this.selections.ranges.every((r) => {
+          if (r.head <= 0 || r.head >= doc.length) return false;
+          const prev = doc.charAt(r.head - 1);
+          const next = doc.charAt(r.head);
+          return pairs[prev] === next;
+        });
+        if (allInsidePair) {
+          const edits: TextEdit[] = [];
+          const nextRanges: HelixRange[] = [];
+          let shift = 0;
+          for (const r of this.selections.ranges) {
+            edits.push({ start: r.head - 1, end: r.head + 1, newText: '' });
+            const pos = r.head - 1 + shift;
+            shift -= 2;
+            nextRanges.push({ anchor: pos, head: pos });
+          }
+          await this.applyOutcome(
+            { edits, nextSelections: new SelectionSet(nextRanges, this.selections.primaryIndex) },
+            false,
+          );
+          this.recordInsertChange(1, '');
+          this.emitState();
+          return true;
+        }
+      }
+
+      if (key.length === 1 && allCarets) {
+        const closingChars = new Set(Object.values(pairs));
+        if (closingChars.has(key)) {
+          const allBeforeClose = this.selections.ranges.every(
+            (r) => r.head < doc.length && doc.charAt(r.head) === key,
+          );
+          if (allBeforeClose) {
+            const nextRanges = this.selections.ranges.map((r) => ({
+              anchor: r.head + 1,
+              head: r.head + 1,
+            }));
+            this.commitSelections(new SelectionSet(nextRanges, this.selections.primaryIndex), false);
+            this.emitState();
+            return true;
+          }
+        }
+      }
+    }
+
     const insertOverrides = this.config.keys.insert as KeymapNode;
     if (this.customChordNode) {
       const target = this.customChordNode[key];
@@ -410,6 +573,47 @@ export class HelixEngine {
     const extend = this.mode === 'select';
 
     // Raw character-consuming minor modes
+    if (minor === 'goto_word') {
+      if (key === 'Backspace') {
+        if (this.jumpLabelPrefix.length > 0) {
+          this.jumpLabelPrefix = this.jumpLabelPrefix.slice(0, -1);
+          this.pendingKeys = ['g', 'w', ...(this.jumpLabelPrefix ? [this.jumpLabelPrefix] : [])];
+          const remaining = this.jumpLabelTargets.filter((t) => t.label.startsWith(this.jumpLabelPrefix));
+          this.host.showJumpLabels?.(remaining, this.jumpLabelPrefix);
+        } else {
+          this.clearPending();
+        }
+        return;
+      }
+      if (key.length === 1) {
+        this.jumpLabelPrefix += key.toLowerCase();
+        const matches = this.jumpLabelTargets.filter((t) => t.label.startsWith(this.jumpLabelPrefix));
+        if (matches.length === 1 && matches[0].label === this.jumpLabelPrefix) {
+          const target = matches[0];
+          this.clearPending();
+          this.saveJumpCheckpoint();
+          if (extend) {
+            this.commitSelections(
+              this.selections.map((r) => putCursor(r, target.start, true, doc, undefined), doc),
+            );
+          } else {
+            this.commitSelections(SelectionSet.single(pointRange(target.start, doc)));
+          }
+          return;
+        }
+        if (matches.length === 0) {
+          this.clearPending();
+          this.setMessage('No matching jump label', 'warning');
+          return;
+        }
+        this.pendingKeys = ['g', 'w', this.jumpLabelPrefix];
+        this.host.showJumpLabels?.(matches, this.jumpLabelPrefix);
+        return;
+      }
+      this.clearPending();
+      return;
+    }
+
     if (minor === 'register') {
       this.minorMode = null;
       this.pendingKeys = [];
@@ -521,6 +725,8 @@ export class HelixEngine {
       window_move: WINDOW_MOVE_MAP,
       unimpaired_next: UNIMPAIRED_NEXT_MAP,
       unimpaired_prev: UNIMPAIRED_PREV_MAP,
+      debug: DEBUG_MAP,
+      git_hunk: GIT_HUNK_MAP,
     };
 
     const table = minor ? tableMap[minor] : undefined;
@@ -597,6 +803,14 @@ export class HelixEngine {
         this.minorMode = 'window_move';
         this.pendingKeys = ['C-w', 'm'];
         return;
+      case 'debug_mode':
+        this.minorMode = 'debug';
+        this.pendingKeys = ['Space', 'G'];
+        return;
+      case 'git_hunk_mode':
+        this.minorMode = 'git_hunk';
+        this.pendingKeys = ['Space', 'H'];
+        return;
       case 'unimpaired_prev_mode':
         this.minorMode = 'unimpaired_prev';
         this.pendingKeys = ['['];
@@ -661,14 +875,57 @@ export class HelixEngine {
       case 'move_char_right':
         this.commitSelections(moveCharHorizontal(this.selections, doc, 1, count, extend));
         return;
-      case 'move_visual_line_down':
+      case 'move_visual_line_down': {
+        const visualOffsets = await this.host.moveVisualLines?.(
+          this.selections.ranges,
+          this.selections.primaryIndex,
+          1,
+          count,
+        );
+        if (visualOffsets && visualOffsets.length === this.selections.ranges.length) {
+          this.commitSelections(
+            this.selections.map((r, i) => putCursor(r, visualOffsets[i], extend, doc, undefined), doc),
+          );
+          return;
+        }
+        this.commitSelections(moveVertical(this.selections, doc, 1, count, extend));
+        return;
+      }
       case 'move_line_down':
         this.commitSelections(moveVertical(this.selections, doc, 1, count, extend));
         return;
-      case 'move_visual_line_up':
+      case 'move_visual_line_up': {
+        const visualOffsets = await this.host.moveVisualLines?.(
+          this.selections.ranges,
+          this.selections.primaryIndex,
+          -1,
+          count,
+        );
+        if (visualOffsets && visualOffsets.length === this.selections.ranges.length) {
+          this.commitSelections(
+            this.selections.map((r, i) => putCursor(r, visualOffsets[i], extend, doc, undefined), doc),
+          );
+          return;
+        }
+        this.commitSelections(moveVertical(this.selections, doc, -1, count, extend));
+        return;
+      }
       case 'move_line_up':
         this.commitSelections(moveVertical(this.selections, doc, -1, count, extend));
         return;
+      case 'goto_word': {
+        const targets = computeWordJumpLabels(doc, this.host.getViewport());
+        if (targets.length === 0) {
+          this.setMessage('No words in viewport', 'warning');
+          return;
+        }
+        this.minorMode = 'goto_word';
+        this.pendingKeys = ['g', 'w'];
+        this.jumpLabelTargets = targets;
+        this.jumpLabelPrefix = '';
+        this.host.showJumpLabels?.(targets, '');
+        return;
+      }
 
       // === Word & Subword Motions ===
       case 'move_next_word_start':
@@ -924,7 +1181,13 @@ export class HelixEngine {
       case 'goto_prev_comment':
       case 'goto_next_test':
       case 'goto_prev_test':
+      case 'goto_next_entry':
+      case 'goto_prev_entry':
         this.handleAdjacentTextObject(cmd, count, extend);
+        return;
+      case 'swap_next_parameter':
+      case 'swap_prev_parameter':
+        await this.handleSwapParameter(cmd === 'swap_next_parameter' ? 'next' : 'prev');
         return;
 
       case 'add_newline_below':
@@ -954,7 +1217,7 @@ export class HelixEngine {
           insert_at_line_end: 'line_end',
         } as const;
         this.mode = 'insert';
-        this.activeInsertSession = { prefixCommand: cmd, text: '' };
+        this.activeInsertSession = { prefixCommand: cmd, text: '', ops: [] };
         this.commitSelections(enterInsertPositions(this.selections, doc, kindMap[cmd]), true);
         return;
       }
@@ -971,7 +1234,7 @@ export class HelixEngine {
         const applied = await this.applyOutcome(outcome, false);
         if (applied) {
           this.mode = 'insert';
-          this.activeInsertSession = { prefixCommand: cmd, text: '' };
+          this.activeInsertSession = { prefixCommand: cmd, text: '', ops: [] };
         } else {
           this.setMessage('Buffer is read-only', 'warning');
         }
@@ -998,7 +1261,7 @@ export class HelixEngine {
             await this.writeRegister(register, outcome.yanked);
           }
           this.mode = 'insert';
-          this.activeInsertSession = { prefixCommand: cmd, text: '' };
+          this.activeInsertSession = { prefixCommand: cmd, text: '', ops: [] };
         } else {
           this.setMessage('Buffer is read-only', 'warning');
         }
@@ -1090,6 +1353,14 @@ export class HelixEngine {
       case 'join_selections_space':
         await this.applyOutcome(joinLines(this.selections, doc, true));
         return;
+      case 'earlier': {
+        await this.navigateHistory('earlier', count, false);
+        return;
+      }
+      case 'later': {
+        await this.navigateHistory('later', count, false);
+        return;
+      }
       case 'toggle_comments':
         // Delegate to VS Code language-aware comment toggler if available, else pure fallback
         await this.host.executeHostCommand('toggle_comments');
@@ -1288,9 +1559,20 @@ export class HelixEngine {
         await this.applyOutcome(sortSelections(this.selections, doc, parsed.canonical === 'rsort'));
         return;
       case 'reflow': {
-        const width = parsed.args[0] ? parseInt(parsed.args[0], 10) : this.config.textWidth;
+        const langWidth = resolveLanguageConfig(this.config, this.host.getLanguageId())?.textWidth;
+        const width = parsed.args[0] ? parseInt(parsed.args[0], 10) : (langWidth ?? this.config.textWidth);
         const safeWidth = Number.isFinite(width) && width > 0 ? width : this.config.textWidth;
         await this.applyOutcome(reflowSelections(this.selections, doc, safeWidth));
+        return;
+      }
+      case 'earlier':
+      case 'later': {
+        const spec = parseTimeSpec(parsed.rawArgs);
+        if (!spec) {
+          this.setMessage(`Invalid time/step specification: ${parsed.rawArgs}`, 'warning');
+          return;
+        }
+        await this.navigateHistory(parsed.canonical, spec.value, spec.isTime);
         return;
       }
       case 'reverse-selection-contents': {
@@ -1320,13 +1602,50 @@ export class HelixEngine {
         return;
       case 'run-shell-command': {
         if (!parsed.rawArgs) return;
-        const res = await this.host.runShell(parsed.rawArgs);
+        const res = await this.host.runShell(parsed.rawArgs, undefined, {
+          streamToOutput: true,
+          label: parsed.rawArgs,
+        });
+        if (res.cancelled) {
+          this.setMessage('Shell command cancelled', 'warning');
+          return;
+        }
         const out = (res.stdout || res.stderr || `Exited with ${res.exitCode}`).trim();
         this.setMessage(out.split('\n')[0] ?? '', res.exitCode === 0 ? 'info' : 'error');
         return;
       }
       case 'clipboard-yank':
         await this.executeCommand('yank_to_clipboard');
+        return;
+      case 'clipboard-yank-join': {
+        const sep = parsed.rawArgs.length > 0 ? parsed.args.join(' ') : this.host.getEol();
+        const values = yankSelections(this.selections, doc).yanked ?? [];
+        const joined = values.join(sep);
+        await this.writeRegister('+', [joined]);
+        this.host.flashRanges(this.selections.ranges.map((r) => ({ start: rangeFrom(r), end: rangeTo(r) })));
+        this.setMessage(`Yanked ${values.length} joined selection(s) to clipboard`);
+        return;
+      }
+      case 'yank-diagnostic': {
+        const cursor = rangeCursor(this.selections.primary, doc);
+        const diags = this.host.getDiagnosticsAtOffset?.(cursor) ?? [];
+        if (diags.length === 0) {
+          this.setMessage('No diagnostics at cursor', 'warning');
+          return;
+        }
+        const text = diags.join(this.host.getEol());
+        await this.writeRegister('"', [text]);
+        this.setMessage(`Yanked ${diags.length} diagnostic(s)`);
+        return;
+      }
+      case 'git-stage-hunk':
+        await this.host.executeHostCommand('git_stage_hunk');
+        return;
+      case 'git-revert-hunk':
+        await this.host.executeHostCommand('git_revert_hunk');
+        return;
+      case 'git-diff-hunk':
+        await this.host.executeHostCommand('git_diff_hunk');
         return;
       case 'clipboard-paste-after':
         await this.executeCommand('paste_clipboard_after');
@@ -1434,7 +1753,11 @@ export class HelixEngine {
     if (op === 'shell_pipe_to') {
       for (const r of this.selections.ranges) {
         const input = doc.slice(rangeFrom(r), rangeTo(r));
-        await this.host.runShell(command, input);
+        const res = await this.host.runShell(command, input, { label: `pipe-to: ${command}` });
+        if (res.cancelled) {
+          this.setMessage('Shell pipe cancelled', 'warning');
+          return;
+        }
       }
       this.setMessage(`Piped ${this.selections.length} selection(s) to \`${command}\``);
       return;
@@ -1444,7 +1767,11 @@ export class HelixEngine {
       const kept: HelixRange[] = [];
       for (const r of this.selections.ranges) {
         const input = doc.slice(rangeFrom(r), rangeTo(r));
-        const res = await this.host.runShell(command, input);
+        const res = await this.host.runShell(command, input, { label: `keep-pipe: ${command}` });
+        if (res.cancelled) {
+          this.setMessage('Shell filter cancelled', 'warning');
+          return;
+        }
         if (res.exitCode === 0) kept.push(r);
       }
       if (kept.length > 0) {
@@ -1464,7 +1791,11 @@ export class HelixEngine {
       const from = rangeFrom(r);
       const to = rangeTo(r);
       const stdin = op === 'shell_pipe' ? doc.slice(from, to) : undefined;
-      const res = await this.host.runShell(command, stdin);
+      const res = await this.host.runShell(command, stdin, { label: `${op}: ${command}` });
+      if (res.cancelled) {
+        this.setMessage('Shell command cancelled', 'warning');
+        return;
+      }
       if (res.exitCode !== 0 && res.stderr) {
         this.setMessage(`Shell error (${res.exitCode}): ${res.stderr.trim().split('\n')[0]}`, 'error');
         return;
@@ -1569,6 +1900,7 @@ export class HelixEngine {
       parameter: 'parameter',
       comment: 'comment',
       test: 'test',
+      entry: 'entry',
     };
     const suffix = cmd.split('_').pop() ?? '';
     const kind = kindMap[suffix];
@@ -1580,7 +1912,7 @@ export class HelixEngine {
     const next = this.selections.map((r) => {
       let cur = r;
       for (let i = 0; i < count; i++) {
-        const cursor = rangeCursor(cur, doc);
+        const cursor = direction === 'prev' ? rangeFrom(cur) : rangeCursor(cur, doc);
         const node = ts.findAdjacentTextObject(uri, lang, doc.text, cursor, kind, direction);
         if (!node) break;
         cur = extend ? putCursor(cur, node.start, true, doc) : { anchor: node.start, head: node.end };
@@ -1589,6 +1921,47 @@ export class HelixEngine {
     }, doc);
 
     this.commitSelections(next);
+  }
+
+  private async handleSwapParameter(direction: 'next' | 'prev'): Promise<void> {
+    const doc = this.syncDocument();
+    const ts = this.host.treeSitter;
+    if (!ts) return;
+    const uri = this.host.getUri();
+    const lang = this.host.getLanguageId();
+
+    const cursor = rangeCursor(this.selections.primary, doc);
+    const current = ts.getTextObject(uri, lang, doc.text, cursor, 'parameter', true);
+    if (!current) return;
+    const neighbor = ts.findAdjacentTextObject(
+      uri,
+      lang,
+      doc.text,
+      direction === 'next' ? current.end : current.start,
+      'parameter',
+      direction,
+    );
+    if (!neighbor || neighbor.start === current.start) return;
+    // Ensure non-overlapping
+    const [first, second] =
+      current.start < neighbor.start ? [current, neighbor] : [neighbor, current];
+    if (first.end > second.start) return;
+
+    const firstText = doc.slice(first.start, first.end);
+    const secondText = doc.slice(second.start, second.end);
+    const edits: TextEdit[] = [
+      { start: first.start, end: first.end, newText: secondText },
+      { start: second.start, end: second.end, newText: firstText },
+    ];
+    const delta = secondText.length - firstText.length;
+    const newRange: HelixRange =
+      direction === 'next'
+        ? { anchor: second.start + delta, head: second.start + delta + firstText.length }
+        : { anchor: first.start, head: first.start + secondText.length };
+    await this.applyOutcome({
+      edits,
+      nextSelections: SelectionSet.single(newRange),
+    });
   }
 
   private async replayLastRepeatable(count: number): Promise<void> {
@@ -1625,21 +1998,52 @@ export class HelixEngine {
           this.commitSelections(enterInsertPositions(this.selections, doc, kindMap[prefix] ?? 'before'), false);
         }
         const refreshed = this.syncDocument();
-        if (rep.insertedText.length > 0) {
-          const edits: TextEdit[] = this.selections.ranges.map((r) => ({
-            start: r.head,
-            end: r.head,
-            newText: rep.insertedText!,
-          }));
-          await this.host.applyEdits(edits);
-          const afterDoc = this.syncDocument();
+        const ops: InsertOp[] =
+          rep.insertOps && rep.insertOps.length > 0
+            ? rep.insertOps
+            : rep.insertedText.length > 0
+              ? [{ kind: 'insert', text: rep.insertedText }]
+              : [];
+
+        if (ops.length > 0) {
+          // Compute net edit per selection across all cursors simultaneously!
+          const edits: TextEdit[] = [];
+          const nextRanges: HelixRange[] = [];
           let shift = 0;
-          const nextRanges = this.selections.ranges.map((r) => {
-            const pos = r.head + shift + rep.insertedText!.length;
-            shift += rep.insertedText!.length;
-            return pointRange(Math.max(0, pos - 1), afterDoc);
-          });
-          this.commitSelections(new SelectionSet(nextRanges, this.selections.primaryIndex).normalize(afterDoc));
+
+          for (const r of this.selections.ranges) {
+            let deleteBefore = 0;
+            let buf = '';
+            for (const op of ops) {
+              if (op.kind === 'insert' && op.text) {
+                buf += op.text;
+              } else if (op.kind === 'backspace' && op.count) {
+                if (buf.length >= op.count) {
+                  buf = buf.slice(0, buf.length - op.count);
+                } else {
+                  const remaining = op.count - buf.length;
+                  buf = '';
+                  deleteBefore += remaining;
+                }
+              }
+            }
+            const editStart = Math.max(0, r.head - deleteBefore);
+            const editEnd = r.head;
+            edits.push({ start: editStart, end: editEnd, newText: buf });
+            const endPos = editStart + shift + buf.length;
+            shift += buf.length - (editEnd - editStart);
+            nextRanges.push({ anchor: endPos, head: endPos });
+          }
+
+          await this.applyOutcome(
+            { edits, nextSelections: new SelectionSet(nextRanges, this.selections.primaryIndex) },
+            false,
+          );
+          const afterDoc = this.syncDocument();
+          const blockRanges = this.selections.ranges.map((r) =>
+            pointRange(Math.max(0, r.head - 1), afterDoc),
+          );
+          this.commitSelections(new SelectionSet(blockRanges, this.selections.primaryIndex).normalize(afterDoc));
         } else {
           this.commitSelections(
             this.selections.map((r) => pointRange(r.head, refreshed), refreshed),
@@ -1649,16 +2053,53 @@ export class HelixEngine {
     }
   }
 
+  private async navigateHistory(
+    direction: 'earlier' | 'later',
+    value: number,
+    isTime: boolean,
+  ): Promise<void> {
+    const uri = this.host.getUri();
+    const doc = this.syncDocument();
+    this.history.ensureSnapshot(uri, doc.text, this.selections.ranges, this.selections.primaryIndex);
+    const target =
+      direction === 'earlier'
+        ? this.history.earlier(uri, value, isTime)
+        : this.history.later(uri, value, isTime);
+    if (!target) {
+      this.setMessage(direction === 'earlier' ? 'Already at oldest change' : 'Already at newest change', 'info');
+      return;
+    }
+    if (target.text !== doc.text) {
+      const ok = await this.host.applyEdits([{ start: 0, end: doc.length, newText: target.text }]);
+      if (!ok) return;
+    }
+    const nextDoc = this.syncDocument();
+    const restored = new SelectionSet(target.selections, target.primaryIndex).normalize(
+      nextDoc,
+      this.mode !== 'insert',
+    );
+    this.commitSelections(restored);
+    const ageSec = Math.max(0, Math.round((Date.now() - target.timestamp) / 1000));
+    this.setMessage(`Revision #${target.id} (${ageSec}s ago)`);
+  }
+
   private async applyOutcome(
     outcome: { edits: TextEdit[]; nextSelections: SelectionSet },
     ensureBlock = true,
   ): Promise<boolean> {
+    const uri = this.host.getUri();
     if (outcome.edits.length > 0) {
+      const beforeDoc = this.syncDocument();
+      this.history.ensureSnapshot(uri, beforeDoc.text, this.selections.ranges, this.selections.primaryIndex);
       const ok = await this.host.applyEdits(outcome.edits);
       if (!ok) return false;
     }
     const nextDoc = this.syncDocument();
-    this.commitSelections(outcome.nextSelections.normalize(nextDoc, ensureBlock));
+    const normalized = outcome.nextSelections.normalize(nextDoc, ensureBlock);
+    this.commitSelections(normalized);
+    if (outcome.edits.length > 0) {
+      this.history.record(uri, nextDoc.text, normalized.ranges, normalized.primaryIndex);
+    }
     return true;
   }
 

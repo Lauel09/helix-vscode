@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { BaseMode, HelixRange, MinorMode, StatusInfo } from '../core/types';
+import { BaseMode, HelixConfig, HelixRange, JumpLabelTarget, MinorMode, StatusInfo } from '../core/types';
+import { resolveLanguageConfig } from '../core/config';
 import { rangeFrom, rangeTo } from '../core/selection';
 import { resolveThemeAccentLineNumberColor } from './theme';
 
@@ -34,6 +35,10 @@ const MINOR_MODE_LABELS: Record<Exclude<MinorMode, null>, string> = {
   surround_replace_to: 'SURROUND →',
   textobject_inner: 'INNER OBJ',
   textobject_around: 'AROUND OBJ',
+  goto_word: 'JUMP',
+  debug: 'DEBUG',
+  git_hunk: 'GIT HUNK',
+  insert_register: 'INSERT REG "',
 };
 
 const ALL_SEVERITIES: readonly vscode.DiagnosticSeverity[] = [
@@ -126,6 +131,7 @@ export class HelixUI implements vscode.Disposable {
   private yankDecoration: vscode.TextEditorDecorationType;
   private secondarySelectionDecoration: vscode.TextEditorDecorationType;
   private searchPreviewDecoration: vscode.TextEditorDecorationType;
+  private jumpLabelDecoration: vscode.TextEditorDecorationType;
   private cursorLineDecoration: vscode.TextEditorDecorationType;
   private diagDecorations: Record<vscode.DiagnosticSeverity, vscode.TextEditorDecorationType>;
   private hintTimer: NodeJS.Timeout | undefined;
@@ -206,6 +212,7 @@ export class HelixUI implements vscode.Disposable {
       borderColor: new vscode.ThemeColor('helix.searchPreviewBorder'),
       borderRadius: '2px',
     });
+    this.jumpLabelDecoration = vscode.window.createTextEditorDecorationType({});
     this.cursorLineDecoration = vscode.window.createTextEditorDecorationType({
       isWholeLine: true,
       backgroundColor: new vscode.ThemeColor('helix.cursorLineBackground'),
@@ -923,6 +930,107 @@ export class HelixUI implements vscode.Disposable {
     editor.setDecorations(this.searchPreviewDecoration, []);
   }
 
+  showJumpLabels(
+    editor: vscode.TextEditor | undefined,
+    targets: JumpLabelTarget[],
+    typedPrefix: string,
+  ): void {
+    if (!editor) return;
+    const options: vscode.DecorationOptions[] = targets.map((t) => {
+      const startPos = editor.document.positionAt(t.start);
+      const remaining = typedPrefix ? t.label.slice(typedPrefix.length) : t.label;
+      return {
+        range: new vscode.Range(startPos, startPos),
+        renderOptions: {
+          before: {
+            contentText: remaining,
+            backgroundColor: '#ff007c',
+            color: '#ffffff',
+            fontWeight: 'bold',
+            margin: '0 2px 0 0',
+            textDecoration: 'none; border-radius: 2px; padding: 0 2px;',
+          },
+        },
+      };
+    });
+    editor.setDecorations(this.jumpLabelDecoration, options);
+  }
+
+  clearJumpLabels(editor: vscode.TextEditor | undefined): void {
+    if (!editor) return;
+    editor.setDecorations(this.jumpLabelDecoration, []);
+  }
+
+  /** Apply Helix config.toml `[editor.*]` overrides (cursor-shape, inline-diagnostics, etc.) */
+  applyConfigTomlOverrides(config: HelixConfig): void {
+    if (config.cursorShape) {
+      if (config.cursorShape.normal && CURSOR_STYLE_MAP[config.cursorShape.normal]) {
+        this.settings.cursorShapes.normal = CURSOR_STYLE_MAP[config.cursorShape.normal];
+      }
+      if (config.cursorShape.insert && CURSOR_STYLE_MAP[config.cursorShape.insert]) {
+        this.settings.cursorShapes.insert = CURSOR_STYLE_MAP[config.cursorShape.insert];
+      }
+      if (config.cursorShape.select && CURSOR_STYLE_MAP[config.cursorShape.select]) {
+        this.settings.cursorShapes.select = CURSOR_STYLE_MAP[config.cursorShape.select];
+      }
+    }
+    if (config.inlineDiagnostics) {
+      const cl = config.inlineDiagnostics.cursorLine;
+      const ol = config.inlineDiagnostics.otherLines;
+      if (ol && ol !== 'disable') {
+        this.settings.inlineDiagnostics = 'all-lines';
+      } else if (cl === 'disable') {
+        this.settings.inlineDiagnostics = 'off';
+      } else if (cl) {
+        this.settings.inlineDiagnostics = 'cursor-line';
+      }
+      const sevKey = (ol && ol !== 'disable' ? ol : cl) ?? 'hint';
+      this.settings.inlineDiagnosticsMaxSev =
+        sevKey === 'error'
+          ? vscode.DiagnosticSeverity.Error
+          : sevKey === 'warning'
+            ? vscode.DiagnosticSeverity.Warning
+            : sevKey === 'info'
+              ? vscode.DiagnosticSeverity.Information
+              : vscode.DiagnosticSeverity.Hint;
+    }
+    this.lastAppearanceEditor = undefined;
+  }
+
+  /** Apply per-language `languages.toml` & `[editor.soft-wrap]`/`whitespace`/`indent-guides` overrides. */
+  applyLanguageAndEditorConfig(editor: vscode.TextEditor | undefined, config: HelixConfig): void {
+    if (!editor) return;
+    const langCfg = resolveLanguageConfig(config, editor.document.languageId);
+    if (langCfg?.tabWidth !== undefined) {
+      editor.options.tabSize = langCfg.tabWidth;
+    }
+    if (langCfg?.indentUnit !== undefined) {
+      editor.options.insertSpaces = langCfg.indentUnit !== '\t';
+    }
+    const edCfg = vscode.workspace.getConfiguration('editor', editor.document.uri);
+    const softWrap = langCfg?.softWrap ?? config.softWrap;
+    if (softWrap?.enable !== undefined) {
+      const desiredWrap = softWrap.enable
+        ? softWrap.wrapAtTextWidth
+          ? 'wordWrapColumn'
+          : 'on'
+        : 'off';
+      if (edCfg.get<string>('wordWrap') !== desiredWrap) {
+        void edCfg.update('wordWrap', desiredWrap, vscode.ConfigurationTarget.Global);
+      }
+    }
+    if (config.whitespace?.render !== undefined) {
+      if (edCfg.get<string>('renderWhitespace') !== config.whitespace.render) {
+        void edCfg.update('renderWhitespace', config.whitespace.render, vscode.ConfigurationTarget.Global);
+      }
+    }
+    if (config.indentGuides?.render !== undefined) {
+      if (edCfg.get<boolean>('guides.indentation') !== config.indentGuides.render) {
+        void edCfg.update('guides.indentation', config.indentGuides.render, vscode.ConfigurationTarget.Global);
+      }
+    }
+  }
+
   dispose(): void {
     if (this.hintTimer) clearTimeout(this.hintTimer);
     if (this.messageTimer) clearTimeout(this.messageTimer);
@@ -934,6 +1042,7 @@ export class HelixUI implements vscode.Disposable {
     this.yankDecoration.dispose();
     this.secondarySelectionDecoration.dispose();
     this.searchPreviewDecoration.dispose();
+    this.jumpLabelDecoration.dispose();
     this.cursorLineDecoration.dispose();
     for (const dec of Object.values(this.diagDecorations)) {
       dec.dispose();

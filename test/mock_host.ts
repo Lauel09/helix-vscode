@@ -5,6 +5,7 @@ import {
   HelixConfig,
   HelixRange,
   HostBridge,
+  JumpLabelTarget,
   PromptRequest,
   ShellResult,
   TextEdit,
@@ -29,6 +30,10 @@ export class MockHost implements HostBridge {
   insertSpaces = true;
   eol: '\n' | '\r\n' = '\n';
   flashed: { start: number; end: number }[][] = [];
+  visualMoveHandler?: (ranges: HelixRange[], primaryIndex: number, delta: -1 | 1, count: number) => number[] | null;
+  activeJumpLabels: JumpLabelTarget[] = [];
+  jumpLabelPrefix = '';
+  diagnosticsByLine = new Map<number, string[]>();
 
   constructor(initialText: string, uri = 'file:///test.ts', languageId = 'typescript') {
     this.doc = new TextDocumentModel(initialText);
@@ -81,6 +86,25 @@ export class MockHost implements HostBridge {
     this.flashed.push(ranges);
   }
 
+  moveVisualLines(
+    ranges: HelixRange[],
+    primaryIndex: number,
+    delta: -1 | 1,
+    count: number,
+  ): number[] | null {
+    return this.visualMoveHandler ? this.visualMoveHandler(ranges, primaryIndex, delta, count) : null;
+  }
+
+  showJumpLabels(targets: JumpLabelTarget[], typedPrefix: string): void {
+    this.activeJumpLabels = targets;
+    this.jumpLabelPrefix = typedPrefix;
+  }
+
+  clearJumpLabels(): void {
+    this.activeJumpLabels = [];
+    this.jumpLabelPrefix = '';
+  }
+
   readClipboard(): string {
     return this.clipboard;
   }
@@ -98,6 +122,11 @@ export class MockHost implements HostBridge {
       return this.shellHandler(command, stdin);
     }
     return { stdout: stdin ?? '', stderr: '', exitCode: 0 };
+  }
+
+  getDiagnosticsAtOffset(offset: number): string[] {
+    const line = this.doc.positionAt(offset).line;
+    return this.diagnosticsByLine.get(line) ?? [];
   }
 
   executeHostCommand(command: string, args?: Record<string, unknown>): void {

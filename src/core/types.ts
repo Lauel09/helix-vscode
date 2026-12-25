@@ -27,7 +27,11 @@ export type MinorMode =
   | 'surround_replace_to'
   | 'textobject_inner'
   | 'textobject_around'
-  | 'window_move';
+  | 'window_move'
+  | 'goto_word'
+  | 'debug'
+  | 'git_hunk'
+  | 'insert_register';
 
 export interface Position {
   line: number; // 0-based
@@ -157,12 +161,25 @@ export interface ShellResult {
   stdout: string;
   stderr: string;
   exitCode: number;
+  cancelled?: boolean;
+}
+
+export interface ShellRunOptions {
+  onChunk?: (chunk: string) => void;
+  streamToOutput?: boolean;
+  label?: string;
 }
 
 export interface ViewportInfo {
   topLine: number;
   bottomLine: number;
   height: number;
+}
+
+export interface JumpLabelTarget {
+  label: string;
+  start: number;
+  end: number;
 }
 
 /**
@@ -191,8 +208,11 @@ export interface HostBridge {
   /** Trigger a prompt (command line, search, regex select/split/filter, shell) */
   openPrompt(request: PromptRequest): Promise<string | undefined> | string | undefined;
 
-  /** Execute a shell command with optional stdin */
-  runShell(command: string, stdin?: string): Promise<ShellResult> | ShellResult;
+  /** Execute a shell command with optional stdin and streaming/cancellation options */
+  runShell(command: string, stdin?: string, options?: ShellRunOptions): Promise<ShellResult> | ShellResult;
+
+  /** Return diagnostic messages at the given document offset (for `:yank-diagnostic`) */
+  getDiagnosticsAtOffset?(offset: number): string[];
 
   /** Execute host/VS Code/LSP/workbench command */
   executeHostCommand(command: string, args?: Record<string, unknown>): Promise<void> | void;
@@ -203,8 +223,39 @@ export interface HostBridge {
   /** Optional Tree-sitter provider */
   treeSitter?: TreeSitterBridge;
 
+  /** Move cursors vertically by soft-wrapped visual lines; return null to fall back to logical lines. */
+  moveVisualLines?(
+    ranges: HelixRange[],
+    primaryIndex: number,
+    delta: -1 | 1,
+    count: number,
+  ): Promise<number[] | null> | number[] | null;
+
+  /** Display 2-char `gw` jump labels in the active editor viewport. */
+  showJumpLabels?(targets: JumpLabelTarget[], typedPrefix: string): void;
+
+  /** Clear `gw` jump labels from the active editor. */
+  clearJumpLabels?(): void;
+
   /** Optional notification callback */
   onStateChange?(status: StatusInfo): void;
+}
+
+export interface LanguageOverrideConfig {
+  name: string;
+  scope?: string;
+  fileTypes?: string[];
+  tabWidth?: number;
+  indentUnit?: string;
+  textWidth?: number;
+  autoFormat?: boolean;
+  commentToken?: string;
+  softWrap?: {
+    enable?: boolean;
+    maxWrap?: number;
+    wrapAtTextWidth?: boolean;
+  };
+  rulers?: number[];
 }
 
 export interface HelixConfig {
@@ -217,6 +268,35 @@ export interface HelixConfig {
   whichKeyDelayMs: number;
   shell: string[];
   autoPairs: Record<string, string>;
+  cursorShape?: {
+    normal?: string;
+    insert?: string;
+    select?: string;
+  };
+  softWrap?: {
+    enable?: boolean;
+    maxWrap?: number;
+    wrapAtTextWidth?: boolean;
+  };
+  whitespace?: {
+    render?: 'none' | 'all' | 'boundary' | 'selection' | 'trailing';
+  };
+  indentGuides?: {
+    render?: boolean;
+    character?: string;
+    skipLevels?: number;
+  };
+  inlineDiagnostics?: {
+    cursorLine?: 'disable' | 'hint' | 'info' | 'warning' | 'error';
+    otherLines?: 'disable' | 'hint' | 'info' | 'warning' | 'error';
+  };
+  statusline?: {
+    left?: string[];
+    center?: string[];
+    right?: string[];
+    separator?: string;
+  };
+  languages?: Record<string, LanguageOverrideConfig>;
   keys: {
     normal: Record<string, unknown>;
     select: Record<string, unknown>;

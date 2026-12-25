@@ -7,8 +7,10 @@ import { HelixEngine } from '../core/engine';
 import {
   HelixRange,
   HostBridge,
+  JumpLabelTarget,
   PromptRequest,
   ShellResult,
+  ShellRunOptions,
   StatusInfo,
   TextEdit,
   TreeSitterBridge,
@@ -35,6 +37,7 @@ export class VSCodeHost implements HostBridge {
   private activeEditorUri: vscode.Uri | undefined;
   private lastActiveEditor: vscode.TextEditor | undefined;
   private lastProgrammaticSnapshot: { uri: string; selections: vscode.Selection[] } | null = null;
+  private shellOutputChannel: vscode.OutputChannel | undefined;
 
   constructor(
     private readonly ui: HelixUI,
@@ -238,6 +241,59 @@ export class VSCodeHost implements HostBridge {
     this.ui.flashRanges(this.editor, ranges);
   }
 
+  async moveVisualLines(
+    ranges: HelixRange[],
+    _primaryIndex: number,
+    delta: -1 | 1,
+    count: number,
+  ): Promise<number[] | null> {
+    const editor = this.editor;
+    if (!editor || ranges.length === 0) return null;
+    const wordWrap = vscode.workspace
+      .getConfiguration('editor', editor.document.uri)
+      .get<string>('wordWrap', 'off');
+    if (wordWrap === 'off') return null;
+
+    const doc = editor.document;
+    const isCrlf = doc.eol === vscode.EndOfLine.CRLF;
+    this.isInternalUpdate = true;
+    try {
+      const initialSelections = ranges.map((r) => {
+        let cursorOffset: number;
+        if (r.head > r.anchor) {
+          let step = 1;
+          if (isCrlf && r.head >= 2) {
+            const pair = doc.getText(new vscode.Range(doc.positionAt(r.head - 2), doc.positionAt(r.head)));
+            if (pair === '\r\n') step = 2;
+          }
+          cursorOffset = Math.max(0, r.head - step);
+        } else {
+          cursorOffset = Math.max(0, r.head);
+        }
+        const pos = doc.positionAt(cursorOffset);
+        return new vscode.Selection(pos, pos);
+      });
+      editor.selections = initialSelections;
+      await vscode.commands.executeCommand('cursorMove', {
+        to: delta > 0 ? 'down' : 'up',
+        by: 'wrappedLine',
+        value: count,
+      });
+      if (editor.selections.length !== ranges.length) return null;
+      return editor.selections.map((sel) => doc.offsetAt(sel.active));
+    } finally {
+      this.isInternalUpdate = false;
+    }
+  }
+
+  showJumpLabels(targets: JumpLabelTarget[], typedPrefix: string): void {
+    this.ui.showJumpLabels(this.editor, targets, typedPrefix);
+  }
+
+  clearJumpLabels(): void {
+    this.ui.clearJumpLabels(this.editor);
+  }
+
   async readClipboard(): Promise<string> {
     return vscode.env.clipboard.readText();
   }
@@ -254,36 +310,88 @@ export class VSCodeHost implements HostBridge {
     });
   }
 
-  runShell(command: string, stdin?: string): Promise<ShellResult> {
-    return new Promise((resolve) => {
-      const shellSpec = this.engine.config.shell.length > 0 ? this.engine.config.shell : ['sh', '-c'];
-      const bin = shellSpec[0];
-      const args = [...shellSpec.slice(1), command];
-      const cwd =
-        vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
-        (this.editor ? path.dirname(this.editor.document.uri.fsPath) : os.homedir());
+  runShell(command: string, stdin?: string, options?: ShellRunOptions): Promise<ShellResult> {
+    const shellSpec = this.engine.config.shell.length > 0 ? this.engine.config.shell : ['sh', '-c'];
+    const bin = shellSpec[0];
+    const args = [...shellSpec.slice(1), command];
+    const cwd =
+      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
+      (this.editor ? path.dirname(this.editor.document.uri.fsPath) : os.homedir());
 
-      const child = spawn(bin, args, { cwd });
-      let stdout = '';
-      let stderr = '';
-
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString('utf8');
-      });
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString('utf8');
-      });
-      child.on('error', (err) => {
-        resolve({ stdout: '', stderr: err.message, exitCode: 1 });
-      });
-      child.on('close', (code) => {
-        resolve({ stdout, stderr, exitCode: code ?? 0 });
-      });
-
-      if (stdin !== undefined) {
-        child.stdin.write(stdin);
+    let outputChannel: vscode.OutputChannel | undefined;
+    if (options?.streamToOutput) {
+      if (!this.shellOutputChannel) {
+        this.shellOutputChannel = vscode.window.createOutputChannel('Helix Shell');
       }
-      child.stdin.end();
+      outputChannel = this.shellOutputChannel;
+      outputChannel.appendLine(`$ ${command}`);
+      outputChannel.show(true);
+    }
+
+    return Promise.resolve(
+      vscode.window.withProgress<ShellResult>(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Helix: ${options?.label ?? command}`,
+          cancellable: true,
+        },
+        (progress, token) =>
+          new Promise<ShellResult>((resolve) => {
+            const child = spawn(bin, args, { cwd });
+            let stdout = '';
+            let stderr = '';
+            let cancelled = false;
+
+            const cancelSub = token.onCancellationRequested(() => {
+              cancelled = true;
+              try {
+                child.kill('SIGTERM');
+              } catch {
+                // ignore
+              }
+            });
+
+            const handleChunk = (text: string, isErr: boolean) => {
+              if (isErr) stderr += text;
+              else stdout += text;
+              options?.onChunk?.(text);
+              outputChannel?.append(text);
+              const lastLine = text.trim().split(/\r?\n/).pop();
+              if (lastLine) {
+                progress.report({ message: lastLine.slice(0, 80) });
+              }
+            };
+
+            child.stdout.on('data', (chunk: Buffer) => handleChunk(chunk.toString('utf8'), false));
+            child.stderr.on('data', (chunk: Buffer) => handleChunk(chunk.toString('utf8'), true));
+            child.on('error', (err) => {
+              cancelSub.dispose();
+              resolve({ stdout: '', stderr: err.message, exitCode: 1, cancelled });
+            });
+            child.on('close', (code) => {
+              cancelSub.dispose();
+              if (outputChannel) outputChannel.appendLine(`\n[exit ${code ?? 0}${cancelled ? ' (cancelled)' : ''}]`);
+              resolve({ stdout, stderr, exitCode: code ?? (cancelled ? 130 : 0), cancelled });
+            });
+
+            if (stdin !== undefined) {
+              child.stdin.write(stdin);
+            }
+            child.stdin.end();
+          }),
+      ),
+    );
+  }
+
+  getDiagnosticsAtOffset(offset: number): string[] {
+    const editor = this.editor;
+    if (!editor) return [];
+    const pos = editor.document.positionAt(offset);
+    const all = vscode.languages.getDiagnostics(editor.document.uri);
+    const onLine = all.filter((d) => pos.line >= d.range.start.line && pos.line <= d.range.end.line);
+    return onLine.map((d) => {
+      const source = d.source ? `[${d.source}] ` : '';
+      return `${source}${d.message}`;
     });
   }
 
@@ -447,6 +555,43 @@ export class VSCodeHost implements HostBridge {
         await vscode.commands.executeCommand('workbench.view.debug');
         this.onSidebarStateChange?.(true);
         return;
+      case 'dap_toggle_breakpoint':
+        await vscode.commands.executeCommand('editor.debug.action.toggleBreakpoint');
+        return;
+      case 'dap_continue':
+        if (vscode.debug.activeDebugSession) {
+          await vscode.commands.executeCommand('workbench.action.debug.continue');
+        } else {
+          await vscode.commands.executeCommand('workbench.action.debug.start');
+        }
+        return;
+      case 'dap_step_in':
+        await vscode.commands.executeCommand('workbench.action.debug.stepInto');
+        return;
+      case 'dap_step_over':
+        await vscode.commands.executeCommand('workbench.action.debug.stepOver');
+        return;
+      case 'dap_step_out':
+        await vscode.commands.executeCommand('workbench.action.debug.stepOut');
+        return;
+      case 'dap_stop':
+        await vscode.commands.executeCommand('workbench.action.debug.stop');
+        return;
+      case 'dap_restart':
+        await vscode.commands.executeCommand('workbench.action.debug.restart');
+        return;
+      case 'dap_variables':
+        await vscode.commands.executeCommand('workbench.debug.action.focusVariablesView');
+        return;
+      case 'git_stage_hunk':
+        await vscode.commands.executeCommand('git.stageSelectedRanges');
+        return;
+      case 'git_revert_hunk':
+        await vscode.commands.executeCommand('git.revertSelectedRanges');
+        return;
+      case 'git_diff_hunk':
+        await vscode.commands.executeCommand('editor.action.dirtydiff.next');
+        return;
       case 'last_picker':
         await vscode.commands.executeCommand('workbench.action.quickOpen');
         return;
@@ -606,13 +751,43 @@ export class VSCodeHost implements HostBridge {
           await vscode.commands.executeCommand('workbench.action.quickOpen');
           return;
         }
-        const target = this.resolveWorkspacePath(cmdArgs[0]);
-        if (!fs.existsSync(target)) {
-          fs.mkdirSync(path.dirname(target), { recursive: true });
-          fs.writeFileSync(target, '', 'utf8');
+        for (const rawPattern of cmdArgs) {
+          if (/[*?[\]{}]/.test(rawPattern)) {
+            const matched = await vscode.workspace.findFiles(rawPattern, '**/node_modules/**', 50);
+            if (matched.length === 0) {
+              vscode.window.showWarningMessage(`Helix: No files matched glob "${rawPattern}"`);
+              continue;
+            }
+            const toOpen =
+              matched.length <= 10
+                ? matched
+                : await (async () => {
+                    const picks = await vscode.window.showQuickPick(
+                      matched.map((u) => ({
+                        label: vscode.workspace.asRelativePath(u),
+                        uri: u,
+                      })),
+                      {
+                        canPickMany: true,
+                        title: `Open files matching ${rawPattern} (${matched.length})`,
+                      },
+                    );
+                    return picks ? picks.map((p) => p.uri) : [];
+                  })();
+            for (const uri of toOpen) {
+              const doc = await vscode.workspace.openTextDocument(uri);
+              await vscode.window.showTextDocument(doc, { preview: false });
+            }
+          } else {
+            const target = this.resolveWorkspacePath(rawPattern);
+            if (!fs.existsSync(target)) {
+              fs.mkdirSync(path.dirname(target), { recursive: true });
+              fs.writeFileSync(target, '', 'utf8');
+            }
+            const doc = await vscode.workspace.openTextDocument(target);
+            await vscode.window.showTextDocument(doc, { preview: false });
+          }
         }
-        const doc = await vscode.workspace.openTextDocument(target);
-        await vscode.window.showTextDocument(doc);
         return;
       }
       case 'new':

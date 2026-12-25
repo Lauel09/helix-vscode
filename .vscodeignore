@@ -9,3 +9,6 @@ build.mjs
 *.vsix
 TODO.md
 Screenshot*
+.github/
+benchmarks/
+dist/bench.cjs

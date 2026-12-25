@@ -91,6 +91,10 @@ export class RegisterStore {
     return this.commandHistory;
   }
 
+  listNamedRegisters(): string[] {
+    return [...this.registers.keys()];
+  }
+
   listPopulated(): { name: string; preview: string }[] {
     const out: { name: string; preview: string }[] = [];
     for (const [name, vals] of this.registers.entries()) {

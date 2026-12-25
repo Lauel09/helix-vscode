@@ -1,8 +1,16 @@
 import * as vscode from 'vscode';
-import { buildTipCardLayout, computeTipDisplayMs, HelixTip, HelixTipRotator } from '../core/tips';
+import {
+  buildTipCardLayout,
+  computeTipDisplayMs,
+  HelixTip,
+  HelixTipRotator,
+  TipCardPosition,
+  TipCardSize,
+} from '../core/tips';
 
 const INITIAL_DELAY_MS = 10_000;
 const INSERT_RETRY_DELAY_MS = 10_000;
+const MASTERED_TIPS_STATE_KEY = 'helix.masteredTipIds';
 
 /**
  * Floating semi-transparent Helix learning card pinned in the top-right corner
@@ -27,13 +35,24 @@ export class HelixTipsController implements vscode.Disposable {
   private nextTimer: NodeJS.Timeout | undefined;
   private sidebarOpen = true;
   private disposed = false;
-  private cachedSettings = { enabled: true, intervalMs: 90_000, readingWpm: 160 };
+  private cachedSettings: {
+    enabled: boolean;
+    intervalMs: number;
+    readingWpm: number;
+    position: TipCardPosition;
+    size: TipCardSize;
+  } = { enabled: true, intervalMs: 90_000, readingWpm: 160, position: 'top-right', size: 'normal' };
   private cachedMinimapEnabled = true;
 
   constructor(
     private readonly isExtensionEnabled: () => boolean,
     private readonly isInsertMode: () => boolean,
+    private readonly globalState?: vscode.Memento,
   ) {
+    const savedMastered = this.globalState?.get<string[]>(MASTERED_TIPS_STATE_KEY, []) ?? [];
+    if (savedMastered.length > 0) {
+      this.rotator.setMasteredIds(savedMastered);
+    }
     this.cardDec = vscode.window.createTextEditorDecorationType({
       isWholeLine: true,
       before: {
@@ -47,16 +66,39 @@ export class HelixTipsController implements vscode.Disposable {
     this.refreshFromConfig(true);
   }
 
-  private reloadCachedSettings(): { enabled: boolean; intervalMs: number; readingWpm: number } {
+  private reloadCachedSettings(): {
+    enabled: boolean;
+    intervalMs: number;
+    readingWpm: number;
+    position: TipCardPosition;
+    size: TipCardSize;
+  } {
     const cfg = vscode.workspace.getConfiguration('helix');
     const enabled = cfg.get<boolean>('learningHints.enabled', true);
     const intervalSec = Math.max(15, cfg.get<number>('learningHints.intervalSeconds', 90));
     const readingWpm = Math.max(80, Math.min(400, cfg.get<number>('learningHints.readingWpm', 160)));
-    this.cachedSettings = { enabled, intervalMs: intervalSec * 1_000, readingWpm };
+    const position = cfg.get<TipCardPosition>('learningHints.position', 'top-right');
+    const size = cfg.get<TipCardSize>('learningHints.size', 'normal');
+    this.cachedSettings = { enabled, intervalMs: intervalSec * 1_000, readingWpm, position, size };
     this.cachedMinimapEnabled = vscode.workspace
       .getConfiguration('editor')
       .get<boolean>('minimap.enabled', true);
     return this.cachedSettings;
+  }
+
+  /** Mark the currently visible tip as mastered ("don't show again") and dismiss it. */
+  async masterCurrentTip(): Promise<boolean> {
+    if (!this.activeTip) return false;
+    this.rotator.markMastered(this.activeTip.id);
+    await this.globalState?.update(MASTERED_TIPS_STATE_KEY, this.rotator.getMasteredIds());
+    this.dismiss(true);
+    return true;
+  }
+
+  /** Clear all mastered tips so the full catalog rotates again. */
+  async resetMasteredTips(): Promise<void> {
+    this.rotator.resetMastered();
+    await this.globalState?.update(MASTERED_TIPS_STATE_KEY, []);
   }
 
   refreshFromConfig(isInitial = false): void {
@@ -182,7 +224,10 @@ export class HelixTipsController implements vscode.Disposable {
     const minimapEnabled = this.cachedMinimapEnabled;
     const editorColumns = Math.max(1, vscode.window.tabGroups.all.length);
 
-    const layout = buildTipCardLayout(minimapEnabled, editorColumns, this.sidebarOpen);
+    const layout = buildTipCardLayout(minimapEnabled, editorColumns, this.sidebarOpen, {
+      position: this.cachedSettings.position,
+      size: this.cachedSettings.size,
+    });
 
     const headerText = `✦  ${tip.keys}   ·   ${tip.category}`;
     const bodyText = tip.text.replace(/\r?\n/g, ' ');

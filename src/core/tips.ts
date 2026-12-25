@@ -228,7 +228,7 @@ export const HELIX_TIPS: readonly HelixTip[] = [
   { id: 'cfg-theme', category: 'Markdown & Config', keys: 'activeLineNumberColor', text: 'helix.activeLineNumberColor: "auto" derives a matching gutter accent from your active theme.' },
   { id: 'cfg-toggle', category: 'Markdown & Config', keys: 'Helix: Toggle', text: 'Run "Helix: Toggle Enabled" from the Command Palette to pause Helix anytime.' },
   { id: 'cfg-disable-hints', category: 'Markdown & Config', keys: 'learningHints', text: 'Tip: set "helix.learningHints.enabled": false in settings.json to hide these hints anytime.' },
-  { id: 'cfg-next-hint', category: 'Markdown & Config', keys: 'Show Next Tip', text: 'Click this hint to dismiss it, or run "Helix: Show Next Tip" whenever you want another.' },
+  { id: 'cfg-next-hint', category: 'Markdown & Config', keys: 'Alt+Shift+H', text: 'Press Alt+Shift+H to dismiss this hint, or run "Helix: Don\'t Show Current Tip Again" once mastered.' },
 ];
 
 /**
@@ -275,28 +275,55 @@ export function computeTipDisplayMs(tip: HelixTip, readingWpm = 160): number {
 
 /**
  * Shuffled, non-repeating tip queue that cycles through the entire catalog before reshuffling.
+ * Supports mastered-tip tracking ("don't show again").
  */
 export class HelixTipRotator {
   private queue: HelixTip[] = [];
   private lastTipId: string | null = null;
+  private masteredIds = new Set<string>();
 
   constructor(
     private readonly tips: readonly HelixTip[] = HELIX_TIPS,
     private readonly rng: () => number = Math.random,
-  ) {}
+    initialMastered: Iterable<string> = [],
+  ) {
+    for (const id of initialMastered) {
+      this.masteredIds.add(id);
+    }
+  }
+
+  setMasteredIds(ids: Iterable<string>): void {
+    this.masteredIds = new Set(ids);
+    this.queue = this.queue.filter((t) => !this.masteredIds.has(t.id));
+  }
+
+  markMastered(id: string): void {
+    this.masteredIds.add(id);
+    this.queue = this.queue.filter((t) => t.id !== id);
+  }
+
+  getMasteredIds(): string[] {
+    return [...this.masteredIds];
+  }
+
+  resetMastered(): void {
+    this.masteredIds.clear();
+    this.queue = [];
+  }
 
   next(): HelixTip | undefined {
-    if (this.tips.length === 0) return undefined;
+    const available = this.tips.filter((t) => !this.masteredIds.has(t.id));
+    if (available.length === 0) return undefined;
     if (this.queue.length === 0) {
-      this.refill();
+      this.refill(available);
     }
     const tip = this.queue.pop()!;
     this.lastTipId = tip.id;
     return tip;
   }
 
-  private refill(): void {
-    const copy = [...this.tips];
+  private refill(available: HelixTip[]): void {
+    const copy = [...available];
     // Fisher-Yates shuffle
     for (let i = copy.length - 1; i > 0; i--) {
       const j = Math.floor(this.rng() * (i + 1));
@@ -314,6 +341,14 @@ export class HelixTipRotator {
   }
 }
 
+export type TipCardPosition = 'top-right' | 'top-left' | 'bottom-right';
+export type TipCardSize = 'compact' | 'normal' | 'wide';
+
+export interface TipCardLayoutOptions {
+  position?: TipCardPosition;
+  size?: TipCardSize;
+}
+
 export interface TipCardLayout {
   width: string;
   headerHeight: string;
@@ -322,7 +357,11 @@ export interface TipCardLayout {
   bodyCss: string;
 }
 
-const CARD_WIDTH_CSS = 'clamp(280px, 24vw, 480px)';
+const CARD_WIDTH_BY_SIZE: Record<TipCardSize, string> = {
+  compact: 'clamp(230px, 19vw, 360px)',
+  normal: 'clamp(280px, 24vw, 480px)',
+  wide: 'clamp(340px, 30vw, 580px)',
+};
 const HEADER_HEIGHT_CSS = 'clamp(36px, 2.4vw, 48px)';
 const HEADER_FONT_CSS = 'clamp(14px, 0.95vw, 18px)';
 const BODY_FONT_CSS = 'clamp(13.5px, 0.9vw, 17px)';
@@ -333,7 +372,7 @@ const RADIUS_CSS = 'clamp(8px, 0.6vw, 12px)';
 const SIDEBAR_RESERVE_CSS = 'clamp(300px, 18vw, 380px)';
 
 /**
- * Build viewport-proportional CSS for the floating top-right Helix learning card
+ * Build viewport-proportional CSS for the floating Helix learning card
  * so its size, typography, spacing, and placement scale smoothly from 13" laptops
  * up to large desktop displays, maintaining a constant gap beside the minimap
  * whether the Explorer sidebar is open or closed.
@@ -342,25 +381,37 @@ export function buildTipCardLayout(
   minimapEnabled: boolean,
   editorColumns = 1,
   sidebarOpen = false,
+  options: TipCardLayoutOptions = {},
 ): TipCardLayout {
   const cols = Math.max(1, Math.floor(editorColumns));
+  const position = options.position ?? 'top-right';
+  const size = options.size ?? 'normal';
+  const cardWidth = CARD_WIDTH_BY_SIZE[size] ?? CARD_WIDTH_BY_SIZE.normal;
   const singleChromePx = minimapEnabled ? 270 : 140;
   const splitChromePx = minimapEnabled ? 220 : 100;
 
   let left: string;
-  if (cols === 1) {
+  if (position === 'top-left') {
+    left = '24px';
+  } else if (cols === 1) {
     left = sidebarOpen
-      ? `max(24px, calc(100vw - ${SIDEBAR_RESERVE_CSS} - ${singleChromePx}px - ${CARD_WIDTH_CSS}))`
-      : `max(24px, calc(100vw - ${singleChromePx}px - ${CARD_WIDTH_CSS}))`;
+      ? `max(24px, calc(100vw - ${SIDEBAR_RESERVE_CSS} - ${singleChromePx}px - ${cardWidth}))`
+      : `max(24px, calc(100vw - ${singleChromePx}px - ${cardWidth}))`;
   } else {
     left = sidebarOpen
-      ? `max(24px, calc((100vw - ${SIDEBAR_RESERVE_CSS} - 48px) / ${cols} - ${splitChromePx}px - ${CARD_WIDTH_CSS}))`
-      : `max(24px, calc((100vw - 48px) / ${cols} - ${splitChromePx}px - ${CARD_WIDTH_CSS}))`;
+      ? `max(24px, calc((100vw - ${SIDEBAR_RESERVE_CSS} - 48px) / ${cols} - ${splitChromePx}px - ${cardWidth}))`
+      : `max(24px, calc((100vw - 48px) / ${cols} - ${splitChromePx}px - ${cardWidth}))`;
   }
 
+  const headerTop = position === 'bottom-right' ? 'calc(100vh - 190px)' : '0px';
+  const bodyTop =
+    position === 'bottom-right'
+      ? `calc(100vh - 190px + ${HEADER_HEIGHT_CSS})`
+      : HEADER_HEIGHT_CSS;
+
   const headerCss =
-    `none; position: absolute; left: ${left}; top: 0px; ` +
-    `width: ${CARD_WIDTH_CSS}; height: ${HEADER_HEIGHT_CSS}; ` +
+    `none; position: absolute; left: ${left}; top: ${headerTop}; ` +
+    `width: ${cardWidth}; height: ${HEADER_HEIGHT_CSS}; ` +
     `box-sizing: border-box; padding: 0 ${PADDING_X_CSS}; display: flex; align-items: center; ` +
     'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; ' +
     `font-size: ${HEADER_FONT_CSS}; font-weight: 600; letter-spacing: 0.01em; ` +
@@ -373,8 +424,8 @@ export function buildTipCardLayout(
     'pointer-events: none; z-index: 50;';
 
   const bodyCss =
-    `none; position: absolute; left: ${left}; top: ${HEADER_HEIGHT_CSS}; ` +
-    `width: ${CARD_WIDTH_CSS}; height: auto; ` +
+    `none; position: absolute; left: ${left}; top: ${bodyTop}; ` +
+    `width: ${cardWidth}; height: auto; ` +
     `box-sizing: border-box; padding: ${BODY_PAD_TOP_CSS} ${PADDING_X_CSS} ${BODY_PAD_BOTTOM_CSS} ${PADDING_X_CSS}; display: block; ` +
     'font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; ' +
     `font-size: ${BODY_FONT_CSS}; font-weight: 400; line-height: 1.5; letter-spacing: 0.01em; ` +
@@ -387,7 +438,7 @@ export function buildTipCardLayout(
     'pointer-events: none; z-index: 50;';
 
   return {
-    width: CARD_WIDTH_CSS,
+    width: cardWidth,
     headerHeight: HEADER_HEIGHT_CSS,
     left,
     headerCss,

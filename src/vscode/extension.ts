@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { DEFAULT_CONFIG, mergeUserConfig, parseHelixConfigToml } from '../core/config';
+import { DEFAULT_CONFIG, mergeUserConfig, parseHelixConfigToml, parseHelixLanguagesToml } from '../core/config';
 import { HelixEngine } from '../core/engine';
 import { HelixConfig, HelixRange } from '../core/types';
 import { DEFAULT_WASM_BASE_URLS, TreeSitterManager } from '../treesitter/provider';
@@ -87,7 +87,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const vsCfg = vscode.workspace.getConfiguration('helix');
     let merged: HelixConfig = { ...DEFAULT_CONFIG };
 
-    // 1. Load ~/.config/helix/config.toml if enabled and present
+    // 1. Load ~/.config/helix/config.toml & languages.toml if enabled and present
     if (vsCfg.get<boolean>('autoLoadConfigToml', true) && host) {
       const tomlPath = host.resolveConfigTomlPath();
       if (fs.existsSync(tomlPath)) {
@@ -96,6 +96,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           merged = parseHelixConfigToml(raw, merged);
         } catch (err) {
           console.warn('[helix-vscode] Failed to parse config.toml:', err);
+        }
+      }
+      const langTomlPath = path.join(path.dirname(tomlPath), 'languages.toml');
+      if (fs.existsSync(langTomlPath)) {
+        try {
+          const rawLang = fs.readFileSync(langTomlPath, 'utf8');
+          merged = mergeUserConfig(merged, { languages: parseHelixLanguagesToml(rawLang) });
+        } catch (err) {
+          console.warn('[helix-vscode] Failed to parse languages.toml:', err);
         }
       }
     }
@@ -126,6 +135,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const next = await loadConfig();
       engine?.updateConfig(next);
       ui?.refreshDecorationsFromSettings();
+      ui?.applyConfigTomlOverrides(next);
+      ui?.applyLanguageAndEditorConfig(vscode.window.activeTextEditor, next);
     },
     () => !extensionEnabled,
     (state) => {
@@ -143,9 +154,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const initialConfig = await loadConfig();
   engine = new HelixEngine(host, initialConfig);
   host.engine = engine;
+  ui.applyConfigTomlOverrides(initialConfig);
+  ui.applyLanguageAndEditorConfig(vscode.window.activeTextEditor, initialConfig);
   tipsController = new HelixTipsController(
     () => extensionEnabled,
     () => engine?.mode === 'insert',
+    context.globalState,
   );
 
   const computeNonTextTabContext = (): {
@@ -357,9 +371,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ui?.updateCursorLineHighlight(vscode.window.activeTextEditor, !extensionEnabled);
     ui?.updateDiagnostics(vscode.window.activeTextEditor, !extensionEnabled);
 
+    const whichKeyStyle = vscode.workspace
+      .getConfiguration('helix')
+      .get<'quickpick' | 'overlay'>('whichKeyStyle', 'quickpick');
     menuController?.syncForMinorMode(extensionEnabled ? engine.minorMode : null, {
       enabled: extensionEnabled && engine.config.showWhichKey,
       delayMs: engine.config.whichKeyDelayMs,
+      style: whichKeyStyle,
       onKey: (key) => {
         void enqueueKeyWork(async () => {
           if (!engine || !extensionEnabled) return;
@@ -534,6 +552,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       tipsController?.dismiss(true);
     }),
 
+    vscode.commands.registerCommand('helix.masterCurrentTip', async () => {
+      const ok = await tipsController?.masterCurrentTip();
+      if (ok) {
+        vscode.window.showInformationMessage('Helix: Tip marked as mastered (will not be shown again)');
+      }
+    }),
+
+    vscode.commands.registerCommand('helix.resetMasteredTips', async () => {
+      await tipsController?.resetMasteredTips();
+      vscode.window.showInformationMessage('Helix: Mastered learning tips reset');
+    }),
+
     vscode.commands.registerCommand('helix.toggleLearningHints', async () => {
       const vsCfg = vscode.workspace.getConfiguration('helix');
       const next = !vsCfg.get<boolean>('learningHints.enabled', true);
@@ -664,7 +694,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           }
         }
       }
-      // Record inserted text during Insert mode for `.` repeat!
+      // Record inserted/deleted text during Insert mode for multi-cursor `.` repeat!
       if (
         engine?.mode === 'insert' &&
         e.document === vscode.window.activeTextEditor?.document &&
@@ -672,8 +702,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         !host?.isInternalUpdate
       ) {
         const primaryChange = e.contentChanges[0];
-        if (primaryChange.text.length > 0) {
-          engine.recordInsertedText(primaryChange.text);
+        if (primaryChange.rangeLength > 0 || primaryChange.text.length > 0) {
+          engine.recordInsertChange(primaryChange.rangeLength, primaryChange.text);
         }
       }
     }),
