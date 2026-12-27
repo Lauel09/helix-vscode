@@ -157,13 +157,14 @@ export function createTestHarness(
     languageId?: string;
     config?: Partial<HelixConfig>;
     treeSitter?: TreeSitterBridge;
+    now?: () => number;
   },
 ): { host: MockHost; engine: HelixEngine; keys: (...seq: string[]) => Promise<void> } {
   const host = new MockHost(text, options?.uri, options?.languageId);
   if (options?.treeSitter) {
     host.treeSitter = options.treeSitter;
   }
-  const engine = new HelixEngine(host, options?.config);
+  const engine = new HelixEngine(host, options?.config, options?.now);
   engine.syncSelectionsFromHost(host.selections, 0);
 
   const keys = async (...seq: string[]) => {

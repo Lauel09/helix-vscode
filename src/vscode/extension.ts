@@ -118,6 +118,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       lineNumber: vsCfg.get<'unchanged' | 'absolute' | 'relative'>('lineNumber', merged.lineNumber),
       showWhichKey: vsCfg.get<boolean>('showWhichKey', merged.showWhichKey),
       whichKeyDelayMs: vsCfg.get<number>('whichKeyDelayMs', merged.whichKeyDelayMs),
+      insertChordTimeoutMs: vsCfg.get<number>(
+        'insertChordTimeoutMs',
+        merged.insertChordTimeoutMs ?? 250,
+      ),
       shell: vsCfg.get<string[]>('shell', merged.shell),
       keys: {
         normal: vsCfg.get<Record<string, unknown>>('keys.normal', {}),

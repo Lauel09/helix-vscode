@@ -266,6 +266,8 @@ export interface HelixConfig {
   lineNumber: 'unchanged' | 'absolute' | 'relative';
   showWhichKey: boolean;
   whichKeyDelayMs: number;
+  /** Timeout in milliseconds for multi-key Insert mode chords (0 disables timeout). */
+  insertChordTimeoutMs?: number;
   shell: string[];
   autoPairs: Record<string, string>;
   cursorShape?: {

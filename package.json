@@ -1077,6 +1077,12 @@
           "default": 0,
           "description": "Delay in milliseconds before showing the minor-mode key popup (0 = instant, matching native Helix)."
         },
+        "helix.insertChordTimeoutMs": {
+          "type": "number",
+          "default": 250,
+          "minimum": 0,
+          "description": "Timeout in milliseconds for multi-key Insert mode chord mappings such as jk -> normal_mode (0 disables the timeout)."
+        },
         "helix.whichKeyStyle": {
           "type": "string",
           "enum": [

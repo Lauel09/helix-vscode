@@ -131,6 +131,13 @@ export class HelixEngine {
   private jumpLabelTargets: JumpLabelTarget[] = [];
   private jumpLabelPrefix = '';
   private customChordNode: KeymapNode | null = null;
+  private insertChordState: {
+    node: KeymapNode;
+    typedPrefix: string;
+    uri: string;
+    expectedHeads: number[];
+    lastKeyAt: number;
+  } | null = null;
   private pendingKeys: string[] = [];
   private lastMotion: LastMotion | null = null;
   private lastRepeatable: LastRepeatable | null = null;
@@ -148,6 +155,7 @@ export class HelixEngine {
   constructor(
     private readonly host: HostBridge,
     config: Partial<HelixConfig> = {},
+    private readonly now: () => number = () => Date.now(),
   ) {
     this.config = mergeUserConfig(DEFAULT_CONFIG, config);
     this.syncDocument();
@@ -289,6 +297,7 @@ export class HelixEngine {
     this.selectedRegister = null;
     this.surroundReplaceFromChar = null;
     this.customChordNode = null;
+    this.insertChordState = null;
     this.pendingKeys = [];
   }
 
@@ -436,6 +445,7 @@ export class HelixEngine {
     // Handle `Ctrl-r <reg>` live register insertion inside Insert mode
     if (this.minorMode === 'insert_register') {
       this.minorMode = null;
+      this.insertChordState = null;
       this.pendingKeys = [];
       if (key.length === 1) {
         const vals = await this.readRegister(key);
@@ -469,6 +479,7 @@ export class HelixEngine {
     }
 
     if (key === 'C-r') {
+      this.insertChordState = null;
       this.minorMode = 'insert_register';
       this.pendingKeys = ['C-r'];
       this.emitState();
@@ -502,6 +513,7 @@ export class HelixEngine {
             { edits, nextSelections: new SelectionSet(nextRanges, this.selections.primaryIndex) },
             false,
           );
+          this.insertChordState = null;
           this.recordInsertChange(1, '');
           this.emitState();
           return true;
@@ -515,6 +527,7 @@ export class HelixEngine {
             (r) => r.head < doc.length && doc.charAt(r.head) === key,
           );
           if (allBeforeClose) {
+            this.insertChordState = null;
             const nextRanges = this.selections.ranges.map((r) => ({
               anchor: r.head + 1,
               head: r.head + 1,
@@ -527,23 +540,93 @@ export class HelixEngine {
       }
     }
 
+    const chordDoc = this.syncDocument();
     const insertOverrides = this.config.keys.insert as KeymapNode;
-    if (this.customChordNode) {
-      const target = this.customChordNode[key];
-      this.customChordNode = null;
-      this.pendingKeys = [];
-      if (target) {
-        await this.executeBindingTarget(target);
+    const timeoutMs = this.config.insertChordTimeoutMs ?? 250;
+
+    // 1. Validate an existing Insert-mode chord state.
+    let state = this.insertChordState;
+    if (state) {
+      if (timeoutMs > 0 && this.now() - state.lastKeyAt > timeoutMs) {
+        this.insertChordState = null;
+        this.pendingKeys = [];
+        state = null;
+      } else if (state.typedPrefix.length > 0) {
+        const prefixLen = state.typedPrefix.length;
+        const valid =
+          this.host.getUri() === state.uri &&
+          this.selections.ranges.length === state.expectedHeads.length &&
+          this.selections.ranges.every(
+            (r, i) =>
+              r.anchor === r.head &&
+              r.head === state!.expectedHeads[i] &&
+              r.head >= prefixLen &&
+              chordDoc.slice(r.head - prefixLen, r.head) === state!.typedPrefix,
+          );
+        if (!valid) {
+          this.insertChordState = null;
+          this.pendingKeys = [];
+          state = null;
+        }
+      }
+    }
+
+    // 2. Continue an active chord when the key matches the current node.
+    if (state) {
+      const nextTarget = state.node[key];
+      if (nextTarget !== undefined) {
+        if (this.isNestedKeymapTarget(nextTarget)) {
+          if (key.length === 1) {
+            const heads = await this.insertChordPrefixText(key);
+            state.typedPrefix += key;
+            state.expectedHeads = heads;
+          }
+          state.node = nextTarget;
+          state.lastKeyAt = this.now();
+          this.pendingKeys.push(key);
+          this.emitState();
+          return true;
+        }
+        // Leaf target: remove the inserted prefix and run the target binding.
+        this.insertChordState = null;
+        this.pendingKeys = [];
+        if (state.typedPrefix.length > 0) {
+          await this.deleteInsertChordPrefix(state.typedPrefix.length);
+          this.rollbackInsertSessionTail(state.typedPrefix);
+        }
+        await this.executeBindingTarget(nextTarget);
         this.emitState();
         return true;
       }
-      return false;
+      // Key does not extend the active chord: drop state and fall through so the
+      // already-inserted prefix stays in the buffer and the key can start a new chord.
+      this.insertChordState = null;
+      this.pendingKeys = [];
     }
 
+    // 3. Top-level Insert-mode binding for this key.
     const target = insertOverrides?.[key];
-    if (target) {
-      if (typeof target === 'object' && !Array.isArray(target)) {
-        this.customChordNode = target;
+    if (target !== undefined) {
+      if (this.isNestedKeymapTarget(target)) {
+        if (key.length === 1) {
+          const heads = await this.insertChordPrefixText(key);
+          this.insertChordState = {
+            node: target,
+            typedPrefix: key,
+            uri: this.host.getUri(),
+            expectedHeads: heads,
+            lastKeyAt: this.now(),
+          };
+        } else {
+          const currentHeads = this.selections.ranges.map((r) => r.head);
+          this.insertChordState = {
+            node: target,
+            typedPrefix: '',
+            uri: this.host.getUri(),
+            expectedHeads: currentHeads,
+            lastKeyAt: this.now(),
+          };
+        }
         this.pendingKeys = [key];
         this.emitState();
         return true;
@@ -552,7 +635,85 @@ export class HelixEngine {
       this.emitState();
       return true;
     }
+
     return false;
+  }
+
+  private isNestedKeymapTarget(target: KeyBindingTarget | undefined): target is KeymapNode {
+    return typeof target === 'object' && target !== null && !Array.isArray(target);
+  }
+
+  private async insertChordPrefixText(text: string): Promise<number[]> {
+    const edits: TextEdit[] = [];
+    const nextRanges: HelixRange[] = [];
+    let shift = 0;
+    for (const r of this.selections.ranges) {
+      const from = rangeFrom(r);
+      const to = rangeTo(r);
+      edits.push({ start: from, end: to, newText: text });
+      const newPos = from + shift + text.length;
+      shift += text.length - (to - from);
+      nextRanges.push({ anchor: newPos, head: newPos });
+    }
+    await this.host.applyEdits(edits);
+    const afterDoc = this.syncDocument();
+    const normalized = new SelectionSet(nextRanges, this.selections.primaryIndex).normalize(afterDoc, false);
+    this.commitSelections(normalized, false);
+    this.recordInsertChange(0, text);
+    return normalized.ranges.map((r) => r.head);
+  }
+
+  private async deleteInsertChordPrefix(length: number): Promise<void> {
+    const edits: TextEdit[] = [];
+    const nextRanges: HelixRange[] = [];
+    let shift = 0;
+    for (const r of this.selections.ranges) {
+      const start = Math.max(0, r.head - length);
+      const removed = r.head - start;
+      edits.push({ start, end: r.head, newText: '' });
+      const newPos = start + shift;
+      shift -= removed;
+      nextRanges.push({ anchor: newPos, head: newPos });
+    }
+    await this.host.applyEdits(edits);
+    const afterDoc = this.syncDocument();
+    const normalized = new SelectionSet(nextRanges, this.selections.primaryIndex).normalize(afterDoc, false);
+    this.commitSelections(normalized, false);
+  }
+
+  private rollbackInsertSessionTail(typedPrefix: string): void {
+    const session = this.activeInsertSession;
+    if (!session || typedPrefix.length === 0) return;
+    const remaining = typedPrefix.length;
+    const ops = session.ops;
+    const last = ops[ops.length - 1];
+    if (last && last.kind === 'insert' && last.text !== undefined && last.text.endsWith(typedPrefix)) {
+      if (last.text.length === typedPrefix.length) {
+        ops.pop();
+      } else {
+        last.text = last.text.slice(0, last.text.length - remaining);
+      }
+      if (session.text.endsWith(typedPrefix)) {
+        session.text = session.text.slice(0, session.text.length - remaining);
+      }
+      return;
+    }
+    let left = remaining;
+    while (left > 0 && ops.length > 0) {
+      const op = ops[ops.length - 1];
+      if (op.kind !== 'insert' || !op.text) break;
+      if (op.text.length <= left) {
+        left -= op.text.length;
+        ops.pop();
+      } else {
+        op.text = op.text.slice(0, op.text.length - left);
+        left = 0;
+      }
+    }
+    if (left < remaining) {
+      const removed = remaining - left;
+      session.text = session.text.length >= removed ? session.text.slice(0, session.text.length - removed) : '';
+    }
   }
 
   private async executeBindingTarget(target: KeyBindingTarget): Promise<void> {
