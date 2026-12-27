@@ -18,6 +18,7 @@ export const DEFAULT_CONFIG: HelixConfig = {
   lineNumber: 'unchanged',
   showWhichKey: true,
   whichKeyDelayMs: 0,
+  insertChordTimeoutMs: 250,
   shell: ['sh', '-c'],
   autoPairs: { ...DEFAULT_AUTO_PAIRS },
   keys: {
@@ -252,6 +253,7 @@ export function mergeUserConfig(base: HelixConfig, overrides: Partial<HelixConfi
     ...base,
     ...overrides,
     shell: overrides.shell ? [...overrides.shell] : [...base.shell],
+    insertChordTimeoutMs: overrides.insertChordTimeoutMs ?? base.insertChordTimeoutMs,
     autoPairs: overrides.autoPairs ? { ...overrides.autoPairs } : { ...base.autoPairs },
     languages: overrides.languages
       ? { ...(base.languages ?? {}), ...overrides.languages }
